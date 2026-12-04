@@ -66,14 +66,17 @@ export function imagenCara(p, cara = 'anverso') {
 }
 export const imagenPrincipal = (p) => imagenCara(p, 'anverso');
 
-/** Reduce una imagen a máx. `lado` px (JPEG) para guardarla como data URL. */
-export async function comprimirImagen(blob, lado = 900, calidad = 0.82) {
+/**
+ * Reduce una imagen a máx. `lado` px conservando su proporción, para guardarla como data URL.
+ * `formato` image/webp conserva la transparencia de los PNG (si el navegador no lo admite, devuelve PNG).
+ */
+export async function comprimirImagen(blob, lado = 900, calidad = 0.82, formato = 'image/jpeg') {
   const bmp = await createImageBitmap(blob);
   const k = Math.min(1, lado / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
   c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', calidad);
+  return c.toDataURL(formato, calidad);
 }
 
 /** Tarjeta de pieza para el catálogo y los favoritos. */

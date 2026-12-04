@@ -14,6 +14,7 @@
 import { cargar, guardar, restablecer, sesion } from './almacen.js';
 import * as R from '../dominio/reglas.js';
 import { TIPOS, ES_LOTE, RANGOS_PRECIO, NOVEDAD } from '../config/catalogos.js';
+import * as INI from '../dominio/inicio.js';
 
 const espera = (ms = 120) => new Promise(r => setTimeout(r, ms));
 const ahora = () => new Date().toISOString().slice(0, 19);
@@ -34,6 +35,9 @@ async function db() {
   for (const u of d.usuarios) if (u.clave) { u.hashClave = await hash(u.clave); delete u.clave; cambio = true; }
   for (const p of d.piezas) if (p.version === undefined) { p.version = 1; cambio = true; }
   d.solicitudes ??= []; d.recuperaciones ??= {};
+  // Migración: datos guardados por versiones anteriores no tienen diapositivas de inicio.
+  // Solo se agrega la colección nueva; el resto de los datos no se toca.
+  if (!Array.isArray(d.diapositivas)) { d.diapositivas = INI.diapositivasIniciales(ahora()); cambio = true; }
   if (cambio) guardar();
   return d;
 }
@@ -398,6 +402,115 @@ export async function sugerirAtributos(tipo) {
     ? { pais: 'ECUADOR', denominacion: '10 Sucres', anio: 1988, codigoCatalogo: 'P-121', material: 'Papel', descripcion: 'Sebastián de Benalcázar' }
     : { pais: 'ECUADOR', denominacion: '1 Sucre', anio: 1978, codigoCatalogo: 'KM 83', material: 'Níquel', descripcion: 'Escudo de armas de la República del Ecuador' };
   return { proveedor: 'simulado', atributos: base, noDisponibles: ['fineza', 'graduador'] };
+}
+
+/* ------------------------------------------------------------------ */
+/* Página de inicio: diapositivas del banner                           */
+/* ------------------------------------------------------------------ */
+const ERROR_ESPACIO = 'No hay espacio suficiente en el almacenamiento del navegador para guardar este cambio. '
+  + 'Usa una imagen más liviana o quita imágenes personalizadas de otras diapositivas.';
+
+/** Aplica un cambio a las diapositivas y lo persiste; si no cabe, lo deshace y avisa. */
+function guardarDiapositivas(d, nuevas) {
+  const antes = d.diapositivas;
+  d.diapositivas = nuevas;
+  if (guardar()) return;
+  d.diapositivas = antes;
+  throw new ErrorApi(507, ERROR_ESPACIO);
+}
+const conEstado = (s) => ({ ...copia(s), estado: INI.estadoDiapositiva(s) });
+const renumerar = (l) => l.sort(INI.porOrden).map((s, i) => ({ ...s, orden: i + 1 }));
+
+/** Las piezas referenciadas (recurso y botones) deben existir y estar publicadas. */
+function validarReferencias(d, s, { recurso = true, botones = true } = {}) {
+  const e = {};
+  const publicada = (id) => { const p = d.piezas.find(x => x.id === id); return p && esPublica(p); };
+  if (recurso && s.recurso.tipo === 'pieza' && INI.esIdPieza(s.recurso.piezaId) && !publicada(s.recurso.piezaId))
+    e.recurso = 'La pieza seleccionada no está publicada en el catálogo.';
+  if (botones) s.botones.forEach((b, i) => {
+    if (b.destino.tipo === 'pieza' && INI.esIdPieza(b.destino.piezaId) && !publicada(b.destino.piezaId))
+      e[`boton${i}`] = 'La pieza de destino no está publicada en el catálogo.';
+  });
+  return e;
+}
+
+/**
+ * GET /api/inicio/diapositivas
+ * Solo activas y dentro de su periodo de publicación, en orden (máx. 4), con la pieza resuelta.
+ * Si la pieza del recurso o de un botón dejó de publicarse, se omite ese recurso o botón.
+ */
+export async function listarDiapositivasPublicas() {
+  await espera(30);
+  const d = await db();
+  const hoy = INI.hoyLocal();
+  const publica = (id) => { const p = d.piezas.find(x => x.id === id); return p && esPublica(p) ? p : null; };
+  return d.diapositivas.filter(s => INI.esVigente(s, hoy)).sort(INI.porOrden).slice(0, INI.MAX_DIAPOSITIVAS).map(s => {
+    const { creadaEn, actualizadaEn, actualizadaPor, ...r } = copia(s);
+    let pieza = null;
+    if (r.recurso.tipo === 'pieza') { const p = publica(r.recurso.piezaId); if (p) pieza = vistaPublica(p); else r.recurso = { tipo: 'ninguno' }; }
+    r.botones = r.botones.filter(b => INI.hrefDestino(b.destino) && (b.destino.tipo !== 'pieza' || publica(b.destino.piezaId)));
+    return { ...r, pieza };
+  });
+}
+
+/** GET /api/admin/inicio/diapositivas — todas, con su estado calculado */
+export async function listarDiapositivas() {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  return d.diapositivas.slice().sort(INI.porOrden).map(conEstado);
+}
+/** GET /api/admin/inicio/diapositivas/:id */
+export async function obtenerDiapositiva(id) {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  const s = d.diapositivas.find(x => x.id === id);
+  if (!s) throw new ErrorApi(404, 'La diapositiva no existe.');
+  return conEstado(s);
+}
+
+/** POST /api/admin/inicio/diapositivas — se agrega al final del orden (máx. 4) */
+export async function crearDiapositiva(datos) {
+  await espera();
+  const d = await db(); const u = exigirRol(d, 'ENCARGADO');
+  if (d.diapositivas.length >= INI.MAX_DIAPOSITIVAS) throw new ErrorApi(422, `Ya hay ${INI.MAX_DIAPOSITIVAS} diapositivas. Elimina una para crear otra.`);
+  const s = INI.normalizarDiapositiva(datos);
+  const errores = { ...validarReferencias(d, s), ...INI.validarDiapositiva(s) };
+  if (Object.keys(errores).length) throw new ErrorApi(422, 'Revisa los datos de la diapositiva.', errores);
+  const nueva = { id: 'd-' + crypto.randomUUID().slice(0, 8), orden: Math.max(0, ...d.diapositivas.map(x => x.orden ?? 0)) + 1,
+    ...s, creadaEn: ahora(), actualizadaEn: ahora(), actualizadaPor: u.nombre };
+  guardarDiapositivas(d, [...d.diapositivas, nueva]);
+  return conEstado(nueva);
+}
+
+/** PUT /api/admin/inicio/diapositivas/:id — admite cambios parciales (p. ej. solo { activo }) */
+export async function actualizarDiapositiva(id, cambios) {
+  await espera(60);
+  const d = await db(); const u = exigirRol(d, 'ENCARGADO');
+  const actual = d.diapositivas.find(x => x.id === id);
+  if (!actual) throw new ErrorApi(404, 'La diapositiva no existe.');
+  const s = INI.normalizarDiapositiva({ ...actual, ...cambios });
+  const errores = { ...validarReferencias(d, s, { recurso: 'recurso' in cambios, botones: 'botones' in cambios }), ...INI.validarDiapositiva(s) };
+  if (Object.keys(errores).length) throw new ErrorApi(422, 'Revisa los datos de la diapositiva.', errores);
+  const editada = { ...actual, ...s, actualizadaEn: ahora(), actualizadaPor: u.nombre };
+  guardarDiapositivas(d, d.diapositivas.map(x => x.id === id ? editada : x));
+  return conEstado(editada);
+}
+/** PATCH /api/admin/inicio/diapositivas/:id { activo } */
+export const cambiarEstadoDiapositiva = (id, activo) => actualizarDiapositiva(id, { activo: !!activo });
+
+/** DELETE /api/admin/inicio/diapositivas/:id */
+export async function eliminarDiapositiva(id) {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  if (!d.diapositivas.some(x => x.id === id)) throw new ErrorApi(404, 'La diapositiva no existe.');
+  guardarDiapositivas(d, renumerar(d.diapositivas.filter(x => x.id !== id)));
+}
+
+/** PUT /api/admin/inicio/diapositivas/orden { ids: [...] } — ids en el nuevo orden de visualización */
+export async function ordenarDiapositivas(ids) {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  const actuales = d.diapositivas.map(x => x.id);
+  if (!Array.isArray(ids) || ids.length !== actuales.length || new Set(ids).size !== ids.length || !ids.every(id => actuales.includes(id)))
+    throw new ErrorApi(422, 'El orden enviado no coincide con las diapositivas registradas.');
+  guardarDiapositivas(d, ids.map((id, i) => ({ ...d.diapositivas.find(x => x.id === id), orden: i + 1 })));
+  return listarDiapositivas();
 }
 
 export { restablecer as restablecerDatos };

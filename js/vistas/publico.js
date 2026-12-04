@@ -8,24 +8,21 @@ import { TIPOS, ES_LOTE, PERIODOS, CONTINENTES, GRUPOS_CALIDAD, GRUPOS_MATERIAL_
 import { esc, $, $$, precio, fecha, toast, dialogo, tarjetaPieza, imagenCara, corazon } from '../ui/componentes.js';
 import { crearVisor } from '../galeria/visor-pieza.js';
 import { crearSala, PUNTOS, PAREDES } from '../galeria/sala3d.js';
+import { crearCarrusel } from '../ui/carrusel-inicio.js';
+import { diapositivaRespaldo } from '../dominio/inicio.js';
 
 const CONTACTO = 'WhatsApp 0991 234 567 · ventas@decoleccion.ec (datos de ejemplo)';
 
 /* ============================== INICIO ============================== */
 export async function vistaInicio(c, ctx) {
-  const { items, totalPublicadas } = await api.listarPiezasPublicas({ orden: 'recientes' });
-  const destacada = items.find(p => p.id === 'mo-chl-1751-001') ?? items[0];
+  const [{ items }, diapositivas] = await Promise.all([api.listarPiezasPublicas({ orden: 'recientes' }), api.listarDiapositivasPublicas()]);
+  // Sin diapositivas vigentes: banner institucional de respaldo (el original)
+  const banner = diapositivas.length ? diapositivas : [diapositivaRespaldo(items)];
   c.innerHTML = `
-  <section class="hero">
-    <div class="hero-texto">
-      <p class="eyebrow">Patrimonio que se descubre</p>
-      <h1>Cada pieza,<br>una historia.</h1>
-      <p>Monedas, billetes y medallas que conectan épocas. Explora la colección, gira cada pieza y recorre nuestra sala virtual.</p>
-      <div class="fila-botones" style="margin-top:22px"><a class="btn btn-oro" href="#catalogo">Explorar catálogo</a><a class="btn btn-pri" style="background:#1d4a3d" href="#sala">Entrar a la sala virtual</a></div>
-    </div>
-    <div class="hero-img"><div id="hero-visor"></div></div>
-  </section>
-  <div class="franja"><div class="envoltura"><span><strong>${totalPublicadas}</strong> piezas publicadas</span><span>Monedas · Billetes · Medallas · Sets</span><span>Guayaquil, Ecuador · desde 2001</span></div></div>
+  <section class="buscador-inicio" aria-label="Buscar en el catálogo"><div class="envoltura">
+    <form class="buscador" id="buscador-inicio" role="search"><input id="q-inicio" type="search" placeholder="Nombre, país, denominación, año o KM / Pick" aria-label="Buscar pieza" autocomplete="off"><button class="btn btn-pri">Buscar</button></form>
+  </div></section>
+  <section id="banner"></section>
   <section class="seccion envoltura">
     <div class="seccion-cab"><div><p class="eyebrow">Nuevos ingresos</p><h2>Una colección por descubrir</h2></div><a class="btn btn-sec" href="#catalogo">Ver todas las piezas</a></div>
     <div class="rejilla" id="recientes">${items.slice(0, 3).map(p => tarjetaPieza(p, ctx.opTarjeta(p))).join('')}
@@ -38,9 +35,11 @@ export async function vistaInicio(c, ctx) {
       <div class="panel"><p class="eyebrow">Compra y consignación</p><h3>¿Quieres vender una colección?</h3><p class="tenue">Envíanos una descripción y te contactamos para una evaluación inicial.</p><button class="btn btn-sec" id="vender">Solicitar evaluación</button></div>
     </div>
   </section>`;
-  if (destacada) crearVisor($('#hero-visor', c), destacada, { autoGiro: true });
+  const carrusel = crearCarrusel($('#banner', c), banner);
+  $('#buscador-inicio', c).onsubmit = (e) => { e.preventDefault(); buscarEnCatalogo($('#q-inicio', c).value); };
   $('#vender', c).onclick = () => ctx.abrirSolicitud({ tipo: 'VENDER_COLECCION' });
   ctx.enlazarFavoritos(c);
+  return () => carrusel.destruir();
 }
 
 /* ============================== CATÁLOGO ============================== */
@@ -48,6 +47,16 @@ const FILTROS_VACIOS = () => ({ zona: '', q: '', precio: [], periodo: [], contin
 let filtros = FILTROS_VACIOS();
 try { const g = JSON.parse(sessionStorage.getItem('decoleccion.filtros')); if (g) filtros = { ...filtros, ...g }; } catch {}
 const recordar = () => { try { sessionStorage.setItem('decoleccion.filtros', JSON.stringify(filtros)); } catch {} };
+
+/**
+ * Búsqueda nueva desde fuera del catálogo (buscador del inicio): descarta los filtros
+ * anteriores, deja solo el término y abre el catálogo, que aplica los mismos criterios de siempre.
+ */
+export function buscarEnCatalogo(termino) {
+  filtros = { ...FILTROS_VACIOS(), q: String(termino ?? '').trim() };
+  recordar();
+  location.hash = 'catalogo';
+}
 
 const ETIQUETAS = {
   precio: (id) => RANGOS_PRECIO.find(r => r.id === id)?.nombre, periodo: (id) => R.nombrePeriodo(id), continente: (x) => x,

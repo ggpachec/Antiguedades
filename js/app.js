@@ -3,7 +3,7 @@
  * Rutas: #inicio #catalogo #monedas #billetes #medallas #pieza-<id> #sala #sala-<zona>
  *        #ingresar #registro #recuperar #cuenta
  *        #admin #admin-nueva #admin-editar-<id> #admin-importar #admin-publicaciones
- *        #admin-etiquetas[-<id>] #admin-solicitudes
+ *        #admin-etiquetas[-<id>] #admin-solicitudes #admin-inicio[-nueva|-editar-<id>]
  * En una migración a React/Vue, cada ruta = una página y `ctx` = un store/contexto.
  */
 import * as api from './servicios/api.js';
@@ -11,6 +11,8 @@ import { esc, $, toast, dialogo } from './ui/componentes.js';
 import { vistaInicio, vistaCatalogo, vistaFicha, vistaSala } from './vistas/publico.js';
 import { vistaIngresar, vistaRegistro, vistaRecuperar, vistaCuenta, dialogoSolicitud, formIngreso, enlazarIngreso } from './vistas/cuenta.js';
 import { vistaInventario, vistaFormulario, vistaImportar, vistaPublicaciones, vistaEtiquetas, vistaSolicitudes, MENU_ADMIN } from './vistas/admin.js';
+import { vistaPaginaInicio } from './vistas/admin-inicio.js';
+import { enlaceMarca, activarLogo } from './ui/logo.js';
 
 const raiz = $('#app');
 let limpiar = null;
@@ -63,7 +65,7 @@ function armazonPublico() {
   document.body.innerHTML = `
     <div class="cinta">Prototipo interactivo · datos de ejemplo guardados solo en este navegador<button id="restablecer">Restablecer datos</button></div>
     <header class="cabecera"><div class="envoltura">
-      <a class="logo" href="#inicio">De Colección</a>
+      ${enlaceMarca()}
       <nav class="nav" id="nav" aria-label="Principal">${NAV.map(([h, t]) => `<a href="#${h}" data-nav="${h}">${t}</a>`).join('')}</nav>
       <div class="acciones-cab" id="acciones"></div>
       <button class="btn-icono menu-movil" id="menu" aria-label="Menú" aria-expanded="false">☰</button>
@@ -74,6 +76,7 @@ function armazonPublico() {
     <div id="avisos" aria-live="polite"></div>`;
   $('#menu').onclick = (e) => { const n = $('#nav'); n.classList.toggle('abierta'); e.currentTarget.setAttribute('aria-expanded', n.classList.contains('abierta')); };
   $('#nav').onclick = () => $('#nav').classList.remove('abierta');
+  activarLogo();
   enlazarRestablecer();
 }
 function armazonAdmin() {
@@ -109,7 +112,7 @@ async function enrutar() {
   if (!esAdmin && modo !== 'publico') armazonPublico();
   pintarCabecera();
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', false));
-  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') ? 'sala' : h.startsWith('admin-editar') ? 'admin' : h}"]`);
+  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') ? 'sala' : h.startsWith('admin-editar') ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
   activo?.setAttribute('aria-current', 'page');
 
   try { limpiar?.(); } catch {}
@@ -144,6 +147,7 @@ async function enrutar() {
     else if (h === 'admin-publicaciones') await vistaPublicaciones(c, ctx);
     else if ((m = h.match(/^admin-etiquetas(?:-(.+))?$/))) await vistaEtiquetas(c, ctx, m[1]);
     else if (h === 'admin-solicitudes') await vistaSolicitudes(c, ctx);
+    else if ((m = h.match(/^admin-inicio(?:-(nueva)|-editar-(.+))?$/))) limpiar = await vistaPaginaInicio(c, ctx, { nueva: !!m[1], id: m[2] ?? null });
     else c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>Página no encontrada</h2><a class="btn btn-pri" href="#inicio">Ir al inicio</a></div></div>`;
   } catch (err) {
     console.error(err);

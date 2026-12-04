@@ -53,4 +53,14 @@ export const listarSolicitudes = () => pedir('GET', '/admin/solicitudes');
 export const cambiarEstadoSolicitud = (id, estado) => pedir('PATCH', `/admin/solicitudes/${id}`, { estado });
 export const importarFichas = (fichas) => pedir('POST', '/admin/importaciones', { fichas });
 export const sugerirAtributos = (tipo, fotos = []) => { const fd = new FormData(); fd.append('tipo', tipo); fotos.forEach(f => fd.append('fotos', f)); return pedir('POST', '/admin/catalogacion-ia', fd); };
+// Página de inicio (diapositivas del banner). En el backend, la imagen personalizada
+// conviene subirla como archivo (multipart) y guardar solo su URL en `recurso.src`.
+export const listarDiapositivasPublicas = () => pedir('GET', '/inicio/diapositivas');
+export const listarDiapositivas = () => pedir('GET', '/admin/inicio/diapositivas');
+export const obtenerDiapositiva = (id) => pedir('GET', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`);
+export const crearDiapositiva = (d) => pedir('POST', '/admin/inicio/diapositivas', d);
+export const actualizarDiapositiva = (id, c) => pedir('PUT', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`, c);
+export const cambiarEstadoDiapositiva = (id, activo) => pedir('PATCH', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`, { activo: !!activo });
+export const eliminarDiapositiva = (id) => pedir('DELETE', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`);
+export const ordenarDiapositivas = (ids) => pedir('PUT', '/admin/inicio/diapositivas/orden', { ids });
 export const restablecerDatos = async () => {};
