@@ -22,7 +22,7 @@ export async function vistaInventario(c) {
   const todas = await api.listarInventario();
   const sol = (await api.listarSolicitudes()).filter(s => s.estado === 'PENDIENTE').length;
   const n = (e) => todas.filter(p => p.estado === e).length;
-  c.innerHTML = `<p class="eyebrow">Gestión de la colección</p><h1>Tu inventario, en orden.</h1>
+  c.innerHTML = `<p class="eyebrow">Gestión de la colección</p><h1>Inventario</h1>
     <p class="tenue">Controla qué se conserva en privado y qué se comparte. Las fichas nuevas nacen como borrador privado.</p>
     <div class="fila-botones"><a class="btn btn-pri" href="#admin-nueva">Nueva ficha</a><a class="btn btn-sec" href="#admin-importar">Cargar desde Excel</a></div>
     <div class="indicadores">
@@ -323,7 +323,7 @@ let filtroPub = 'todas';
 export async function vistaPublicaciones(c) {
   const FILTROS = [['todas', 'Todas'], ['noPublicados', 'No publicados'], ['recientes', 'Publicaciones recientes'], ['mas3meses', 'Más de 3 meses'], ['inactivas', 'Inactivas'], ['precio', 'Por precio'], ['lotes', 'Sets / lotes'], ['visitadas', 'Más visitadas']];
   const l = await api.listarPublicaciones(filtroPub);
-  c.innerHTML = `<p class="eyebrow">Publicación</p><h1>Qué se muestra al público</h1>
+  c.innerHTML = `<p class="eyebrow">Publicación</p><h1>Gestión de publicaciones</h1>
     <p class="tenue">Selecciona piezas o sets para publicar, aplica descuentos o promociones y pausa lo que no quieras mostrar. Cada publicación cuenta sus visitas.</p>
     <div class="tabs-cat" role="group">${FILTROS.map(([k, t]) => `<button data-fpub="${k}" aria-pressed="${filtroPub === k}">${t}</button>`).join('')}</div>
     <div class="tabla-env"><table><thead><tr><th>Pieza</th><th class="num">Precio</th><th class="num">Desc.</th><th>Promoción</th><th>Activa</th><th>Publicada</th><th>Pausada</th><th class="num">Visitas</th><th></th></tr></thead><tbody>
@@ -331,7 +331,7 @@ export async function vistaPublicaciones(c) {
       <td class="num">${precio(p.precio)}</td><td class="num">${pub.descuento ? pub.descuento + ' %' : '—'}</td><td>${esc(pub.promocion || '—')}</td>
       <td>${pub.activo ? '<span class="chip chip-publicada">Sí</span>' : '<span class="chip chip-borrador">No</span>'}</td><td>${fecha(pub.fechaPublicacion)}</td>
       <td>${pub.fechaPausa ? `${fecha(pub.fechaPausa)}<br><small class="tenue">${esc(pub.usuarioPausa)}</small>` : '—'}</td><td class="num">${pub.visitas ?? 0}</td>
-      <td><div class="fila-botones">${pub.activo ? `<button class="btn btn-sec btn-sm" data-publicar="${esc(p.id)}">Promoción</button><button class="btn btn-sec btn-sm" data-pausar="${esc(p.id)}">Pausar</button>` : p.estado === 'BORRADOR' ? `<a class="btn btn-sec btn-sm" href="#admin-editar-${esc(p.id)}">Revisar</a>` : `<button class="btn btn-pri btn-sm" data-publicar="${esc(p.id)}">Publicar</button>`}</div></td></tr>`; }).join('')
+      <td><div class="fila-botones">${pub.activo ? `<button class="btn btn-sec btn-sm" data-publicar="${esc(p.id)}">Editar promoción</button><button class="btn btn-sec btn-sm" data-pausar="${esc(p.id)}">Pausar</button>` : p.estado === 'BORRADOR' ? `<a class="btn btn-sec btn-sm" href="#admin-editar-${esc(p.id)}">Revisar</a>` : `<button class="btn btn-pri btn-sm" data-publicar="${esc(p.id)}">Publicar</button>`}</div></td></tr>`; }).join('')
     : '<tr><td colspan="9" class="tenue" style="text-align:center;padding:30px">Nada en este filtro.</td></tr>'}</tbody></table></div>`;
   c.onclick = (e) => {
     const f = e.target.closest('[data-fpub]'); if (f) { filtroPub = f.dataset.fpub; vistaPublicaciones(c); return; }
@@ -346,7 +346,7 @@ export async function vistaEtiquetas(c, ctx, idInicial) {
   if (idInicial) seleccionEtq = new Set([idInicial]);
   const sel = l.filter(p => seleccionEtq.has(p.id));
   const hojas = Math.ceil(sel.length / 30);
-  c.innerHTML = `<p class="eyebrow">Etiquetas</p><h1>Etiquetas desde fichas aprobadas</h1>
+  c.innerHTML = `<p class="eyebrow">Etiquetas</p><h1>Impresión de etiquetas</h1>
     <p class="tenue">Componentes del cliente: país, denominación, año, Pick/KM, calidad, descripción superior e inferior, año de etiqueta y precio (más material en monedas). Se imprimen en hojas de 30.</p>
     <div class="ficha-form-layout" style="grid-template-columns:340px minmax(0,1fr)">
       <div class="panel"><div class="seccion-cab" style="margin-bottom:8px"><h3 style="margin:0">Fichas (${l.length})</h3><button class="btn-txt" id="todas" style="border:0;cursor:pointer;font:600 13px var(--sans)">${sel.length === l.length ? 'Ninguna' : 'Todas'}</button></div>
