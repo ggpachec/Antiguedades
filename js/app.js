@@ -2,9 +2,13 @@
  * Punto de entrada: armazón de la página, enrutador por hash y contexto compartido.
  * Rutas: #inicio #catalogo #monedas #billetes #medallas #pieza-<id> #sala #sala-<zona>
  *        #ingresar #registro #recuperar #cuenta
- *        #admin #admin-nueva #admin-editar-<id> #admin-importar #admin-publicaciones
+ *        #admin #admin-nueva #admin-editar-<id> #admin-importar #admin-publicaciones #admin-papelera
  *        #admin-etiquetas[-<id>] #admin-solicitudes #admin-inicio[-nueva|-editar-<id>]
  * En una migración a React/Vue, cada ruta = una página y `ctx` = un store/contexto.
+ *
+ * Fase 6B: el modo (simulado | real) se elige en js/config/entorno.js. En modo
+ * real, la administración usa las vistas de js/vistas/admin-real.js y las
+ * funciones sin backend muestran un aviso «pendiente» (js/vistas/pendiente.js).
  */
 import * as api from './servicios/api.js';
 import { esc, $, toast, dialogo } from './ui/componentes.js';
@@ -13,6 +17,12 @@ import { vistaIngresar, vistaRegistro, vistaRecuperar, vistaCuenta, dialogoSolic
 import { vistaInventario, vistaFormulario, vistaImportar, vistaPublicaciones, vistaEtiquetas, vistaSolicitudes, MENU_ADMIN } from './vistas/admin.js';
 import { vistaPaginaInicio } from './vistas/admin-inicio.js';
 import { enlaceMarca, activarLogo } from './ui/logo.js';
+import { esModoReal, cambiarModo, API_BASE } from './config/entorno.js';
+import { vistaPendiente, avisoPendiente } from './vistas/pendiente.js';
+import { vistaInventarioReal, vistaFormularioReal, vistaPublicacionesReal, MENU_ADMIN_REAL } from './vistas/admin-real.js';
+import { vistaPapelera } from './vistas/papelera.js';
+
+const REAL = esModoReal();
 
 const raiz = $('#app');
 let limpiar = null;
@@ -24,6 +34,7 @@ const ctx = {
   opTarjeta: (p) => ({ favorito: ctx.esFavorito(p.id), conSesion: !!ctx.usuario }),
   /** Devuelve true/false (nuevo estado) o null si el usuario no inició sesión. */
   async alternarFavorito(id) {
+    if (REAL) { avisoPendiente('Favoritos', 'Guardar piezas favoritas se habilitará cuando existan las cuentas de clientes.'); return null; }
     if (!ctx.usuario) { pedirSesion('Inicia sesión para guardar tus piezas favoritas.', () => ctx.alternarFavorito(id)); return null; }
     if (ctx.usuario.rol !== 'CLIENTE') { toast('Los favoritos son para cuentas de clientes', 'error'); return null; }
     const ahora = await api.alternarFavorito(id);
@@ -43,11 +54,14 @@ const ctx = {
     });
   },
   abrirSolicitud(op) {
+    if (REAL) return avisoPendiente('Solicitudes', 'Las solicitudes de información y los avisos de disponibilidad se habilitarán en una fase posterior.');
     if (!ctx.usuario) return pedirSesion('Inicia sesión o crea tu cuenta para enviar solicitudes.', () => ctx.abrirSolicitud(op));
     if (ctx.usuario.rol !== 'CLIENTE') return toast('Las solicitudes se envían desde una cuenta de cliente', 'error');
     dialogoSolicitud(ctx, op);
   },
   recargar: () => enrutar(),
+  /** Modo real: pide ingresar de nuevo SIN salir de la vista (los datos del formulario se conservan). */
+  pedirSesion: (motivo, continuar) => pedirSesion(motivo, continuar),
 };
 
 function pedirSesion(motivo, continuar) {
@@ -63,7 +77,7 @@ let modo = null;
 function armazonPublico() {
   modo = 'publico';
   document.body.innerHTML = `
-    <div class="cinta">Prototipo interactivo · datos de ejemplo guardados solo en este navegador<button id="restablecer">Restablecer datos</button></div>
+    ${cinta('Prototipo interactivo · datos de ejemplo guardados solo en este navegador')}
     <header class="cabecera"><div class="envoltura">
       ${enlaceMarca()}
       <nav class="nav" id="nav" aria-label="Principal">${NAV.map(([h, t]) => `<a href="#${h}" data-nav="${h}">${t}</a>`).join('')}</nav>
@@ -82,17 +96,29 @@ function armazonPublico() {
 function armazonAdmin() {
   modo = 'admin';
   document.body.innerHTML = `
-    <div class="cinta">Panel privado · prototipo con datos de ejemplo<button id="restablecer">Restablecer datos</button></div>
+    ${cinta('Panel privado · prototipo con datos de ejemplo')}
     <div class="admin"><aside class="admin-lateral"><a class="logo" href="#inicio" style="background:none;text-align:left;padding:0">De Colección</a><p class="eyebrow">Archivo privado</p>
-      ${MENU_ADMIN.map(([h, t]) => `<a href="#${h}" data-nav="${h}">${t}</a>`).join('')}
+      ${(REAL ? MENU_ADMIN_REAL : MENU_ADMIN).map(([h, t]) => `<a href="#${h}" data-nav="${h}">${t}</a>`).join('')}
       <a href="#catalogo" style="margin-top:14px">Ver catálogo público</a><a href="#" id="salir-admin">Cerrar sesión</a>
-      <p class="pie-lateral">Autenticación simulada en el prototipo.</p></aside>
+      <p class="pie-lateral">${REAL ? 'Sesión protegida por el servidor.' : 'Autenticación simulada en el prototipo.'}</p></aside>
       <main class="admin-cuerpo" id="app"></main></div>
     <div id="avisos" aria-live="polite"></div>`;
-  $('#salir-admin').onclick = async (e) => { e.preventDefault(); await api.cerrarSesion(); await ctx.refrescarUsuario(); location.hash = 'inicio'; };
+  $('#salir-admin').onclick = async (e) => {
+    e.preventDefault();
+    try { await api.cerrarSesion(); }
+    catch (err) { toast(`No se pudo cerrar la sesión: ${err.message}`, 'error'); return; } // no se finge el cierre
+    ctx.usuario = null; location.hash = 'inicio';
+  };
   enlazarRestablecer();
 }
+/** Franja superior: modo de demostración (con «Restablecer datos») o modo real. */
+function cinta(textoDemo) {
+  if (REAL) return `<div class="cinta cinta-real">Modo real · datos del backend De Colección<button id="cambiar-modo" data-modo="simulado">Ver demostración</button></div>`;
+  return `<div class="cinta">${textoDemo}<button id="restablecer">Restablecer datos</button>${API_BASE ? '<button id="cambiar-modo" data-modo="real">Usar backend local</button>' : ''}</div>`;
+}
 function enlazarRestablecer() {
+  $('#cambiar-modo')?.addEventListener('click', (e) => cambiarModo(e.currentTarget.dataset.modo));
+  if (!$('#restablecer')) return;
   $('#restablecer').onclick = async () => { await api.restablecerDatos(); ctx.usuario = null; toast('Datos de ejemplo restablecidos'); location.hash = 'inicio'; enrutar(); };
 }
 function pintarCabecera() {
@@ -101,6 +127,7 @@ function pintarCabecera() {
   a.innerHTML = u && u.rol === 'CLIENTE'
     ? `<a class="btn btn-sec" href="#cuenta">♥ <span>Mi cuenta · ${u.favoritos?.length ?? 0}</span></a>`
     : u ? `<a class="btn btn-pri" href="#admin">Panel del encargado</a>`
+    : REAL ? `<a class="btn btn-sec" href="#ingresar">Ingresar</a>`
     : `<a class="btn btn-sec" href="#ingresar">Ingresar</a><a class="btn btn-pri" href="#registro">Crear cuenta</a>`;
 }
 
@@ -112,7 +139,7 @@ async function enrutar() {
   if (!esAdmin && modo !== 'publico') armazonPublico();
   pintarCabecera();
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', false));
-  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') ? 'sala' : h.startsWith('admin-editar') ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
+  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') ? 'sala' : h.startsWith('admin-editar') || h === 'admin-papelera' ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
   activo?.setAttribute('aria-current', 'page');
 
   try { limpiar?.(); } catch {}
@@ -130,6 +157,7 @@ async function enrutar() {
       return;
     }
     let m;
+    if (REAL && (await rutaReal(c, h))) return;
     if (h === 'inicio') limpiar = await vistaInicio(c, ctx);
     else if (h === 'catalogo') limpiar = await vistaCatalogo(c, ctx, '');
     else if (['monedas', 'billetes', 'medallas'].includes(h)) limpiar = await vistaCatalogo(c, ctx, h);
@@ -145,16 +173,64 @@ async function enrutar() {
     else if ((m = h.match(/^admin-editar-(.+)$/))) await vistaFormulario(c, ctx, m[1]);
     else if (h === 'admin-importar') await vistaImportar(c, ctx);
     else if (h === 'admin-publicaciones') await vistaPublicaciones(c, ctx);
+    else if (h === 'admin-papelera') limpiar = await vistaPapelera(c, ctx);
     else if ((m = h.match(/^admin-etiquetas(?:-(.+))?$/))) await vistaEtiquetas(c, ctx, m[1]);
     else if (h === 'admin-solicitudes') await vistaSolicitudes(c, ctx);
     else if ((m = h.match(/^admin-inicio(?:-(nueva)|-editar-(.+))?$/))) limpiar = await vistaPaginaInicio(c, ctx, { nueva: !!m[1], id: m[2] ?? null });
     else c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>Página no encontrada</h2><a class="btn btn-pri" href="#inicio">Ir al inicio</a></div></div>`;
   } catch (err) {
-    console.error(err);
-    c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>Algo salió mal</h2><p class="tenue">${esc(err.message)}</p><a class="btn btn-pri" href="#inicio">Ir al inicio</a></div></div>`;
+    // Sin datos internos en la consola: solo el tipo de error.
+    console.error(err?.name === 'ErrorApi' ? `[API] ${err.estado} ${err.tipo}` : err);
+    const conexion = err?.tipo === 'conexion';
+    c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>${conexion ? 'Sin conexión con el servidor' : 'Algo salió mal'}</h2><p class="tenue">${esc(err.message)}</p>
+      <div class="fila-botones" style="justify-content:center">${conexion ? '<button class="btn btn-pri" data-reintentar>Reintentar</button>' : ''}<a class="btn ${conexion ? 'btn-sec' : 'btn-pri'}" href="#inicio">Ir al inicio</a></div></div></div>`;
+    c.querySelector('[data-reintentar]')?.addEventListener('click', () => enrutar());
   }
   if (!h.startsWith('sala')) window.scrollTo({ top: 0 });
 }
 
+/**
+ * Rutas del modo real. Devuelve true si la atendió. La sala virtual, el
+ * registro y las secciones sin backend muestran un aviso «pendiente».
+ */
+async function rutaReal(c, h) {
+  let m;
+  if (h.startsWith('sala')) { vistaPendiente(c, 'sala', { volver: '#catalogo' }); return true; }
+  if (h === 'registro' || h === 'recuperar') { vistaPendiente(c, h, { volver: '#ingresar', demo: false }); return true; }
+  if (h === 'cuenta') {
+    if (ctx.usuario?.rol === 'ENCARGADO') { location.hash = 'admin'; return true; }
+    if (!ctx.usuario) { location.hash = 'ingresar'; return true; }
+    vistaPendiente(c, 'cuenta', { demo: false }); return true;
+  }
+  if (h === 'admin') { limpiar = await vistaInventarioReal(c, ctx); return true; }
+  if (h === 'admin-nueva') { limpiar = await vistaFormularioReal(c, ctx, null); return true; }
+  if ((m = h.match(/^admin-editar-(.+)$/))) { limpiar = await vistaFormularioReal(c, ctx, m[1]); return true; }
+  if (h === 'admin-publicaciones') { limpiar = await vistaPublicacionesReal(c, ctx); return true; }
+  if (h === 'admin-papelera') { limpiar = await vistaPapelera(c, ctx); return true; }
+  for (const clave of ['admin-importar', 'admin-etiquetas', 'admin-solicitudes', 'admin-inicio']) {
+    if (h === clave || h.startsWith(clave + '-')) { vistaPendiente(c, clave, { volver: '#admin' }); return true; }
+  }
+  return false;
+}
+
+/* Sesión vencida (401 en una petición del modo real): se pide ingresar de
+   nuevo en un diálogo, sin salir de la vista ni perder lo escrito. */
+let avisandoSesion = false;
+window.addEventListener('decoleccion:sesion-expirada', () => {
+  ctx.usuario = null; pintarCabecera();
+  if (avisandoSesion || !location.hash.startsWith('#admin')) return;
+  avisandoSesion = true;
+  pedirSesion('Tu sesión terminó. Ingresa de nuevo y vuelve a intentar la última acción: lo que escribiste se conserva.', () => toast('Sesión restablecida. Puedes continuar.'));
+  setTimeout(() => { avisandoSesion = false; }, 1000);
+});
+
 window.addEventListener('hashchange', enrutar);
-(async () => { ctx.usuario = await api.usuarioActual(); await enrutar(); })();
+(async () => {
+  try { ctx.usuario = await api.usuarioActual(); }
+  catch (err) {
+    // Modo real sin backend: se sigue sin sesión y se avisa; nunca se usan datos simulados.
+    ctx.usuario = null;
+    setTimeout(() => toast(`Sin conexión con el backend: ${err.message}`, 'error'), 0);
+  }
+  await enrutar();
+})();

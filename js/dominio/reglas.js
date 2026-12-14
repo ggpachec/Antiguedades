@@ -5,7 +5,7 @@
  */
 import {
   TIPOS, ES_LOTE, PERIODOS, SINONIMOS_PERIODO, PAISES, GRAMOS_ONZA_TROY, LIMITES,
-  GRUPOS_MATERIAL_METAL, GRUPOS_MATERIAL_BILLETE, UBICACIONES,
+  GRUPOS_MATERIAL_METAL, GRUPOS_MATERIAL_BILLETE, UBICACIONES, MESES_NOVEDAD,
 } from '../config/catalogos.js';
 
 /** Mayúsculas sin tildes, espacios colapsados. */
@@ -170,3 +170,33 @@ export function capitalizar(t) {
 
 /** Año abreviado de la etiqueta según el cliente: 2026 → «26/.» */
 export function anioEtiqueta(fecha = new Date()) { return String(fecha.getFullYear()).slice(-2) + '/.'; }
+
+/* ---------- Etiqueta «Nuevo» (fase 6B, requisito 20.1) ---------- */
+
+/** Fecha AAAA-MM-DD en la hora local del navegador. */
+export function fechaLocalISO(fecha = new Date()) {
+  const d = fecha instanceof Date ? fecha : new Date(fecha);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Resta meses CALENDARIO a AAAA-MM-DD; si el día no existe, usa el último del mes (30-jun − 4 = 28-feb). */
+export function restarMeses(fechaISO, meses) {
+  const [a, m, d] = String(fechaISO).split('-').map(Number);
+  const indice = a * 12 + (m - 1) - meses;
+  const anio = Math.floor(indice / 12), mes = indice - anio * 12 + 1;
+  const ultimo = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+  return `${String(anio).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(Math.min(d, ultimo)).padStart(2, '0')}`;
+}
+
+/** Corte: es nueva la pieza ingresada DESPUÉS de esta fecha (misma regla que el backend). */
+export const fechaCorteNovedad = (hoy = new Date(), meses = MESES_NOVEDAD) => restarMeses(fechaLocalISO(hoy), meses);
+
+/**
+ * ¿Ingresó al inventario hace menos de cuatro meses calendario? Se calcula en
+ * cada consulta (no se guarda), así que la etiqueta aparece y desaparece sola.
+ * Modo simulado; en el modo real lo calcula el backend (campo `nuevo`).
+ */
+export function esNuevo(fechaIngreso, hoy = new Date()) {
+  const f = String(fechaIngreso ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(f) && f > fechaCorteNovedad(hoy);
+}

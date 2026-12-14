@@ -4,6 +4,7 @@
  * No hay compras ni pagos: las solicitudes las atiende el encargado por fuera.
  */
 import * as api from '../servicios/api.js';
+import { esModoReal } from '../config/entorno.js';
 import * as R from '../dominio/reglas.js';
 import { PREFERENCIAS } from '../config/catalogos.js';
 import { esc, $, $$, toast, dialogo, tarjetaPieza, fecha, imagenPrincipal } from '../ui/componentes.js';
@@ -29,21 +30,35 @@ export function formIngreso(volver = '#cuenta') {
     <label class="campo">Contraseña<input name="clave" type="password" autocomplete="current-password" required></label>
     <p class="error" id="err-ingreso" role="alert" style="color:var(--rojo);font-weight:600;margin:0" hidden></p>
     <button class="btn btn-pri">Ingresar</button>
-    <p class="tenue" style="font-size:13.5px;margin:0"><a href="#recuperar">¿Olvidaste tu contraseña?</a> · <a href="#registro">Crear cuenta</a></p>
-    <p class="nota nota-info" style="margin:0">Demo: cliente@ejemplo.com · encargado@decoleccion.ec — clave <strong>demo1234</strong></p>
+    ${esModoReal()
+      // Modo real: sin registro público ni recuperación todavía, y sin credenciales de demostración.
+      ? '<p class="tenue" style="font-size:13.5px;margin:0">El registro de clientes y la recuperación de contraseña se habilitarán en una fase posterior.</p>'
+      : `<p class="tenue" style="font-size:13.5px;margin:0"><a href="#recuperar">¿Olvidaste tu contraseña?</a> · <a href="#registro">Crear cuenta</a></p>
+    <p class="nota nota-info" style="margin:0">Demo: cliente@ejemplo.com · encargado@decoleccion.ec — clave <strong>demo1234</strong></p>`}
     <input type="hidden" name="volver" value="${esc(volver)}"></form>`;
 }
 export function enlazarIngreso(raiz, ctx, alTerminar) {
   const f = $('#f-ingreso', raiz);
+  const boton = f.querySelector('button');
   f.onsubmit = async (e) => {
     e.preventDefault();
+    if (boton.disabled) return; // evita envíos repetidos mientras responde el servidor
     const d = Object.fromEntries(new FormData(f));
+    const p = $('#err-ingreso', f); p.hidden = true;
+    boton.disabled = true; boton.textContent = 'Ingresando…';
     try {
       const u = await api.iniciarSesion(d.email, d.clave);
       await ctx.refrescarUsuario();
-      toast(`Hola, ${u.nombre.split(' ')[0]}`);
+      toast(`Hola, ${String(u.nombre ?? '').split(' ')[0]}`);
       alTerminar ? alTerminar(u) : (location.hash = u.rol === 'ENCARGADO' ? 'admin' : (d.volver || '#cuenta').slice(1));
-    } catch (err) { const p = $('#err-ingreso', f); p.hidden = false; p.textContent = err.message; }
+    } catch (err) {
+      // 401: credenciales; 429: demasiados intentos; conexión: el backend no responde. El mensaje viene ya redactado.
+      p.hidden = false; p.textContent = err.message;
+    } finally {
+      // La contraseña no se conserva en el formulario después de intentarlo.
+      f.querySelector('[name="clave"]').value = '';
+      boton.disabled = false; boton.textContent = 'Ingresar';
+    }
   };
 }
 

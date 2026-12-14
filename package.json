@@ -1,0 +1,12 @@
+{
+  "name": "de-coleccion-frontend",
+  "private": true,
+  "description": "Frontend de De Colección (HTML, CSS y JavaScript sin dependencias). Este archivo solo define las pruebas automáticas.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test pruebas/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

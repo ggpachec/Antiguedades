@@ -1,0 +1,59 @@
+/*
+ * Fase 6B: estilos de la integración con el backend. Solo agrega piezas
+ * pequeñas sobre el diseño existente (base.css y sala.css no se modifican).
+ */
+
+/* Modo real: franja superior diferenciada */
+.cinta-real { background: var(--ok-claro); color: #22503a; }
+
+/* Etiqueta «Nuevo» en la esquina de la tarjeta (requisito 20.1) */
+.sello-nuevo { background: var(--verde); color: var(--oro-claro); letter-spacing: .02em; }
+.sello-nuevo + .sello-promo { top: 40px; }
+.chip-nuevo { background: var(--verde); color: var(--oro-claro); }
+
+/* Ficha: descripción bajo la imagen (requisito 20.2) */
+.ficha-descripcion { margin-top: 18px; }
+.ficha-descripcion h3 { margin: 0 0 6px; }
+.ficha-descripcion p { margin: 0; white-space: pre-line; }
+
+/* Filtros: notas de opciones provisionales o pendientes */
+.nota-filtro { font-size: 12.5px; margin: 4px 0 8px; }
+
+/* Paginación del servidor (catálogo y administración) */
+.paginacion { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
+
+/* Estados de interfaz */
+.cargando { padding: 18px; text-align: center; }
+.nota-error { background: var(--rojo-claro); color: var(--rojo); }
+.nota-error .btn { margin-left: 8px; }
+.pendiente { max-width: 620px; margin: 0 auto; }
+
+/* Existencias por ubicación (requisito 20.4) */
+.tabla-existencias { width: 100%; border-collapse: collapse; }
+.tabla-existencias th, .tabla-existencias td { padding: 6px 8px; border-bottom: 1px solid var(--linea); text-align: left; }
+.tabla-existencias .num { text-align: right; }
+.tabla-existencias select, .tabla-existencias input { width: 100%; min-height: 38px; }
+.tabla-existencias input[type="number"] { max-width: 120px; margin-left: auto; display: block; text-align: right; }
+#r-existencias.con-error .tabla-existencias { outline: 2px solid var(--rojo); outline-offset: 2px; border-radius: 6px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Fotos del formulario real */
+.foto-real { display: grid; gap: 4px; align-content: start; }
+.foto-real small { color: var(--tenue); font-size: 12px; }
+.foto-real .btn-txt { justify-self: start; padding: 0; font-size: 12.5px; border: 0; cursor: pointer; }
+.foto-slot.con-error { border-color: var(--rojo); }
+
+/* Valores sugeridos por IA (preparación para la catalogación asistida) */
+.campo.sugerido-ia input, .campo.sugerido-ia select, .campo.sugerido-ia textarea { background: #eef3fb; border-color: #9fb6d9; }
+
+/* Publicaciones: pestañas, selección múltiple */
+.tabs-pub { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--linea); margin: 14px 0; }
+.tabs-pub button { background: none; border: 0; padding: 10px 12px; font: 600 13.5px var(--sans); color: var(--tenue); cursor: pointer; border-bottom: 2px solid transparent; }
+.tabs-pub button[aria-selected="true"] { color: var(--verde); border-color: var(--oro); }
+.barra-seleccion { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
+.barra-seleccion:not(:empty) { background: var(--oro-claro); border-radius: 8px; padding: 8px 12px; }
+.barra-seleccion .btn-txt { border: 0; cursor: pointer; }
+
+/* Papelera (fase 6B, ampliación): casilla de confirmación de irreversibilidad. */
+.confirmar-casilla { display: flex; gap: 10px; align-items: center; font-weight: 500; font-size: 14px; margin: 14px 0 4px; cursor: pointer; }
+.confirmar-casilla input { width: 18px; height: 18px; min-height: 0; flex: none; }

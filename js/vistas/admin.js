@@ -9,11 +9,12 @@ import { CAMPOS_POR_TIPO } from '../config/campos.js';
 import { esc, $, $$, precio, fecha, toast, dialogo, imagenPrincipal, estadoChip, comprimirImagen } from '../ui/componentes.js';
 import { leerXlsx } from '../importacion/lector-xlsx.js';
 import { mapearHojas } from '../importacion/mapeo-inventario.js';
+import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
 
 export const MENU_ADMIN = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-importar', 'Cargar desde Excel'], ['admin-publicaciones', 'Publicaciones'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-inicio', 'Página de inicio']];
 let prellenado = null; // ficha que viene de la importación para completarla en el formulario
 
-const opcionesTipo = (sel) => Object.values(TIPOS).map(t => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${t.nombre}</option>`).join('');
+const opcionesTipo = (sel) => Object.values(TIPOS).filter(t => !t.soloReal).map(t => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${t.nombre}</option>`).join('');
 const titulo = (p) => R.tituloPieza(p) || '(sin nombre)';
 
 /* ============================== INVENTARIO ============================== */
@@ -24,7 +25,7 @@ export async function vistaInventario(c) {
   const n = (e) => todas.filter(p => p.estado === e).length;
   c.innerHTML = `<p class="eyebrow">Gestión de la colección</p><h1>Inventario</h1>
     <p class="tenue">Controla qué se conserva en privado y qué se comparte. Las fichas nuevas nacen como borrador privado.</p>
-    <div class="fila-botones"><a class="btn btn-pri" href="#admin-nueva">Nueva ficha</a><a class="btn btn-sec" href="#admin-importar">Cargar desde Excel</a></div>
+    <div class="fila-botones"><a class="btn btn-pri" href="#admin-nueva">Nueva ficha</a><a class="btn btn-sec" href="#admin-importar">Cargar desde Excel</a><a class="btn btn-sec" href="#admin-papelera" id="btn-papelera">${textoBotonPapelera(await contarPapelera())}</a></div>
     <div class="indicadores">
       <div class="indicador"><strong>${todas.length}</strong><span>Fichas registradas</span></div>
       <div class="indicador"><strong>${n('PUBLICADA')}</strong><span>Publicadas</span></div>
@@ -45,13 +46,22 @@ export async function vistaInventario(c) {
       <td><div class="fila-botones"><a class="btn btn-sec btn-sm" href="#admin-editar-${esc(p.id)}">Editar</a>
         ${p.estado === 'BORRADOR' ? `<button class="btn btn-sec btn-sm" data-aprobar="${esc(p.id)}">Aprobar</button>` : ''}
         ${p.estado === 'APROBADA_PRIVADA' ? `<button class="btn btn-pri btn-sm" data-publicar="${esc(p.id)}">Publicar</button>` : ''}
-        ${p.estado === 'PUBLICADA' ? `<button class="btn btn-sec btn-sm" data-pausar="${esc(p.id)}">Retirar</button>` : ''}</div></td></tr>`).join('')
+        ${p.estado === 'PUBLICADA' ? `<button class="btn btn-sec btn-sm" data-pausar="${esc(p.id)}">Retirar</button>` : ''}
+        <button class="btn btn-peligro btn-sm" data-eliminar="${esc(p.id)}">Eliminar</button></div></td></tr>`).join('')
       : `<tr><td colspan="8" class="tenue" style="text-align:center;padding:30px">No hay fichas con estos criterios.</td></tr>`;
   }
   $('#inv-q', c).oninput = (e) => { filtroInv.q = e.target.value; pintar(); };
   $('#inv-tipo', c).onchange = (e) => { filtroInv.tipo = e.target.value; pintar(); };
   $('#inv-estado', c).onchange = (e) => { filtroInv.estado = e.target.value; pintar(); };
-  c.onclick = (e) => accionesEstado(e, () => vistaInventario(c));
+  c.onclick = async (e) => {
+    const el = e.target.closest('[data-eliminar]');
+    if (el) {
+      const p = (await api.listarInventario()).find(x => x.id === el.dataset.eliminar);
+      if (p && await enviarAPapelera({ id: p.id, titulo: titulo(p), codigo: p.codigo, version: p.version, publicado: p.estado === 'PUBLICADA' })) vistaInventario(c);
+      return;
+    }
+    accionesEstado(e, () => vistaInventario(c));
+  };
   await pintar();
 }
 
@@ -205,8 +215,9 @@ export async function vistaFormulario(c, ctx, id) {
       (ac ?? de).closest('.slot-ia').innerHTML = '';
     }
     if (e.target.id === 'eliminar') {
-      const d = dialogo('Eliminar ficha', `<p>¿Eliminar <strong>${esc(p.codigo)}</strong>? Esta acción no se puede deshacer en el prototipo (en producción será un borrado lógico).</p><div class="fila-botones"><button class="btn btn-peligro" id="si">Eliminar</button><button class="btn btn-sec" data-cerrar>Cancelar</button></div>`);
-      $('#si', d).onclick = async () => { await api.eliminarPieza(p.id); d.close(); toast('Ficha eliminada'); location.hash = 'admin'; };
+      // Papelera (fase 6B): la ficha se puede restaurar desde #admin-papelera.
+      enviarAPapelera({ id: p.id, titulo: titulo(p), codigo: p.codigo, version: p.version, publicado: p.estado === 'PUBLICADA' })
+        .then((ok) => { if (ok) location.hash = 'admin'; });
     }
     if (e.target.closest('[data-aprobar],[data-publicar],[data-pausar]')) accionesEstado(e, () => ctx.recargar());
   });

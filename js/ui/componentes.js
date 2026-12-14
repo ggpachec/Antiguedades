@@ -64,6 +64,8 @@ export function imagenCara(p, cara = 'anverso') {
   const f = p.fotos?.find(x => x.cara === cara) ?? (cara === 'anverso' ? p.fotos?.[0] : p.fotos?.[1]);
   return f?.src ?? ilustracion(p, cara);
 }
+/** Precio para mostrar: el modo real lo entrega como texto exacto («18.00»); null = sin precio. */
+const textoPrecio = (v) => (v === null || v === undefined || v === '' ? '—' : precio(v));
 export const imagenPrincipal = (p) => imagenCara(p, 'anverso');
 
 /**
@@ -79,22 +81,26 @@ export async function comprimirImagen(blob, lado = 900, calidad = 0.82, formato 
   return c.toDataURL(formato, calidad);
 }
 
-/** Tarjeta de pieza para el catálogo y los favoritos. */
+/**
+ * Tarjeta de pieza para el catálogo y los favoritos (requisito 20.1):
+ * foto, nombre, atributos relevantes y precio. Sin el texto dorado superior;
+ * «Nuevo» en una esquina si la pieza ingresó hace menos de cuatro meses.
+ */
 export function tarjetaPieza(p, { favorito = false, conSesion = false } = {}) {
   const pp = p.precioPublico ?? R.precioPublico(p);
   const agotada = p.disponible === false;
   return `<article class="tarjeta${agotada ? ' agotada' : ''}">
     <a class="tarjeta-img" href="#pieza-${esc(p.id)}" aria-label="${esc(R.tituloPieza(p))}">
       <img src="${esc(imagenPrincipal(p))}" alt="" loading="lazy">
-      ${pp.descuento ? `<span class="sello sello-promo">−${pp.descuento} %</span>` : ''}
+      ${p.nuevo ? '<span class="sello sello-nuevo">Nuevo</span>' : ''}
+      ${pp.descuento ? `<span class="sello sello-promo">−${esc(pp.descuento)} %</span>` : ''}
       ${agotada ? '<span class="sello sello-agotada">No disponible</span>' : ''}
     </a>
     <button class="fav${favorito ? ' activo' : ''}" data-fav="${esc(p.id)}" aria-pressed="${favorito}" aria-label="${favorito ? 'Quitar de favoritos' : 'Guardar en favoritos'}" title="${conSesion ? '' : 'Inicia sesión para guardar'}">${corazon}</button>
     <div class="tarjeta-cuerpo">
-      <p class="eyebrow">${esc(TIPOS[p.tipo]?.nombre)}${p.ilustracion ? ' · imagen ilustrativa' : ''}</p>
       <h3><a href="#pieza-${esc(p.id)}">${esc(R.tituloPieza(p))}</a></h3>
-      <p class="tenue">${esc(R.subtituloPieza(p))}${p.calidad ? ' · ' + esc(p.calidad) : ''}</p>
-      <p class="precio">${pp.descuento ? `<s>${precio(pp.base)}</s> ` : ''}${precio(pp.final)}</p>
+      <p class="tenue">${esc(R.subtituloPieza(p))}${p.calidad ? ' · ' + esc(p.calidad) : ''}${p.ilustracion ? ' · imagen ilustrativa' : ''}</p>
+      <p class="precio">${pp.descuento ? `<s>${textoPrecio(pp.base)}</s> ` : ''}${textoPrecio(pp.final)}</p>
     </div>
   </article>`;
 }

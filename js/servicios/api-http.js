@@ -1,66 +1,169 @@
 /**
- * Adaptador HTTP para el PRODUCTO FINAL (esqueleto).
- * Misma interfaz que api-simulada.js. Se completa cuando exista el backend.
- * La sesión viaja en una cookie httpOnly emitida por el servidor (credentials: 'include').
+ * API REAL (fase 6B): backend De Colección (Node + PostgreSQL + Supabase Storage).
+ *
+ * Solo se conectan endpoints que EXISTEN en el backend. Las funciones del
+ * prototipo que aún no tienen backend (clientes, favoritos, solicitudes,
+ * importación, catalogación con IA, diapositivas, sala virtual) NO hacen
+ * peticiones: lanzan ErrorPendiente para que la interfaz lo indique, sin
+ * datos simulados y sin fingir éxito.
+ *
+ * La sesión viaja en la cookie HttpOnly del backend (credentials: 'include').
+ * Este módulo no guarda nada en localStorage ni sessionStorage.
  */
-const BASE = '/api';
+import { API_BASE, CONFIG } from '../config/entorno.js';
+import { crearClienteHttp, ErrorApi } from './http.js';
+import { piezaPublica, parametrosCatalogo, paginaCatalogo } from './adaptadores.js';
 
-export class ErrorApi extends Error { constructor(estado, mensaje, detalle) { super(mensaje); this.estado = estado; this.detalle = detalle; } }
+export { ErrorApi };
 
-async function pedir(metodo, ruta, cuerpo) {
-  const r = await fetch(BASE + ruta, {
-    method: metodo, credentials: 'include',
-    headers: cuerpo instanceof FormData ? {} : { 'Content-Type': 'application/json' },
-    body: cuerpo === undefined ? undefined : (cuerpo instanceof FormData ? cuerpo : JSON.stringify(cuerpo)),
-  });
-  if (r.status === 204) return null;
-  const datos = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ErrorApi(r.status, datos.mensaje ?? 'Error del servidor', datos.detalle);
-  return datos;
+export class ErrorPendiente extends ErrorApi {
+  constructor(funcion) {
+    super(0, `${funcion}: pendiente de integración con el backend (se habilitará en una fase posterior).`, { tipo: 'pendiente' });
+    this.name = 'ErrorPendiente';
+  }
 }
-const qs = (o) => new URLSearchParams(Object.entries(o).flatMap(([k, v]) => Array.isArray(v) ? v.map(x => [k, x]) : (v === '' || v == null || v === false ? [] : [[k, v]]))).toString();
+const pendiente = (nombre) => async () => { throw new ErrorPendiente(nombre); };
 
-// Público
-export const listarPiezasPublicas = (f = {}) => pedir('GET', `/piezas?${qs(f)}`);
-export const obtenerPiezaPublica = (id) => pedir('GET', `/piezas/${encodeURIComponent(id)}`).catch(e => { if (e.estado === 404) return null; throw e; });
-export const listarGaleria = (zona) => pedir('GET', `/galeria?zona=${zona}`);
-export const paisesPublicados = () => pedir('GET', '/catalogos/paises');
-// Cuentas
-export const usuarioActual = () => pedir('GET', '/sesion').catch(() => null);
-export const registrarCliente = (d) => pedir('POST', '/clientes', d);
-export const iniciarSesion = (email, clave) => pedir('POST', '/sesion', { email, clave });
-export const cerrarSesion = () => pedir('DELETE', '/sesion');
-export const solicitarRecuperacion = (email) => pedir('POST', '/recuperaciones', { email });
-export const restablecerClave = (email, codigo, nuevaClave) => pedir('POST', '/recuperaciones/confirmar', { email, codigo, nuevaClave });
-export const actualizarPerfil = (c) => pedir('PATCH', '/clientes/yo', c);
-export const alternarFavorito = (id) => pedir('POST', `/clientes/yo/favoritos/${id}/alternar`).then(r => r.favorito);
-export const listarFavoritos = () => pedir('GET', '/clientes/yo/favoritos');
-export const registrarVista = (id) => pedir('POST', `/clientes/yo/vistos/${id}`).catch(() => {});
-export const listarVistos = () => pedir('GET', '/clientes/yo/vistos').catch(() => []);
-export const crearSolicitud = (s) => pedir('POST', '/solicitudes', s);
-export const misSolicitudes = () => pedir('GET', '/clientes/yo/solicitudes');
-// Administración
-export const listarInventario = (f = {}) => pedir('GET', `/admin/piezas?${qs(f)}`);
-export const obtenerPieza = (id) => pedir('GET', `/admin/piezas/${id}`);
-export const crearPieza = (f) => pedir('POST', '/admin/piezas', f);
-export const actualizarPieza = (id, c) => pedir('PUT', `/admin/piezas/${id}`, c);
-export const aprobarPieza = (id) => pedir('POST', `/admin/piezas/${id}/aprobar`);
-export const publicar = (id, o) => pedir('POST', '/admin/publicaciones', { piezaId: id, ...o });
-export const pausarPublicacion = (id) => pedir('POST', `/admin/publicaciones/${id}/pausar`);
-export const eliminarPieza = (id) => pedir('DELETE', `/admin/piezas/${id}`);
-export const listarPublicaciones = (filtro) => pedir('GET', `/admin/publicaciones?filtro=${filtro}`);
-export const listarSolicitudes = () => pedir('GET', '/admin/solicitudes');
-export const cambiarEstadoSolicitud = (id, estado) => pedir('PATCH', `/admin/solicitudes/${id}`, { estado });
-export const importarFichas = (fichas) => pedir('POST', '/admin/importaciones', { fichas });
-export const sugerirAtributos = (tipo, fotos = []) => { const fd = new FormData(); fd.append('tipo', tipo); fotos.forEach(f => fd.append('fotos', f)); return pedir('POST', '/admin/catalogacion-ia', fd); };
-// Página de inicio (diapositivas del banner). En el backend, la imagen personalizada
-// conviene subirla como archivo (multipart) y guardar solo su URL en `recurso.src`.
-export const listarDiapositivasPublicas = () => pedir('GET', '/inicio/diapositivas');
-export const listarDiapositivas = () => pedir('GET', '/admin/inicio/diapositivas');
-export const obtenerDiapositiva = (id) => pedir('GET', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`);
-export const crearDiapositiva = (d) => pedir('POST', '/admin/inicio/diapositivas', d);
-export const actualizarDiapositiva = (id, c) => pedir('PUT', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`, c);
-export const cambiarEstadoDiapositiva = (id, activo) => pedir('PATCH', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`, { activo: !!activo });
-export const eliminarDiapositiva = (id) => pedir('DELETE', `/admin/inicio/diapositivas/${encodeURIComponent(id)}`);
-export const ordenarDiapositivas = (ids) => pedir('PUT', '/admin/inicio/diapositivas/orden', { ids });
-export const restablecerDatos = async () => {};
+/** Evento global ante una sesión vencida (401 fuera de /sesion). app.js lo escucha. */
+export const EVENTO_SESION_EXPIRADA = 'decoleccion:sesion-expirada';
+const http = crearClienteHttp({
+  base: API_BASE,
+  tiempoEsperaMs: CONFIG.tiempoEsperaMs,
+  alExpirarSesion: () => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(EVENTO_SESION_EXPIRADA)); },
+});
+const pedir = (metodo, ruta, opciones) => http.pedir(metodo, ruta, opciones);
+const id = (x) => encodeURIComponent(String(x));
+
+/* ------------------------------ Público ------------------------------ */
+/** GET /api/piezas — filtros de la vista → parámetros del backend; respuesta paginada. */
+export async function listarPiezasPublicas(filtros = {}, { senal } = {}) {
+  const consulta = parametrosCatalogo(filtros, { pagina: filtros.pagina ?? 1, porPagina: filtros.porPagina ?? 24 });
+  return paginaCatalogo(await pedir('GET', '/piezas', { consulta, senal }));
+}
+
+/** GET /api/piezas/:id — null si no está publicada (404). */
+export async function obtenerPiezaPublica(idPieza) {
+  try { return piezaPublica(await pedir('GET', `/piezas/${id(idPieza)}`)); }
+  catch (e) { if (e.estado === 404) return null; throw e; }
+}
+
+/** GET /api/catalogos/paises → [[código, nombre]] de países con piezas publicadas. */
+export async function paisesPublicados() {
+  const r = await pedir('GET', '/catalogos/paises');
+  return Array.isArray(r) ? r.filter((x) => Array.isArray(x) && x.length === 2).map(([c, n]) => [String(c), String(n)]) : [];
+}
+
+/** El backend aún no expone diapositivas: el inicio usa su banner de respaldo con piezas reales. */
+export async function listarDiapositivasPublicas() { return []; }
+
+export const listarGaleria = pendiente('Sala virtual');
+
+/* ------------------------------ Sesión ------------------------------ */
+/** GET /api/sesion → usuario o null (sin sesión). Un fallo de conexión se propaga (no equivale a «sin sesión»). */
+export async function usuarioActual() {
+  try { return await pedir('GET', '/sesion'); }
+  catch (e) { if (e.estado === 401) return null; throw e; }
+}
+export const iniciarSesion = (email, clave) => pedir('POST', '/sesion', { cuerpo: { email, clave } });
+export async function cerrarSesion() { await pedir('DELETE', '/sesion'); catalogosEnCache = null; }
+
+export const registrarCliente = pendiente('Registro de clientes');
+export const solicitarRecuperacion = pendiente('Recuperación de contraseña');
+export const restablecerClave = pendiente('Recuperación de contraseña');
+export const actualizarPerfil = pendiente('Perfil de cliente');
+export const alternarFavorito = pendiente('Favoritos');
+export const listarFavoritos = pendiente('Favoritos');
+export const crearSolicitud = pendiente('Solicitudes de información');
+export const misSolicitudes = pendiente('Solicitudes de información');
+/** Historial local de vistas: no existe en el backend; no se registra nada. */
+export async function registrarVista() {}
+export async function listarVistos() { return []; }
+
+/* ------------------------- Catálogos auxiliares ------------------------- */
+let catalogosEnCache = null;
+/**
+ * GET /api/admin/catalogos?incluirInactivos=true — países, materiales,
+ * calidades, graduadores y ubicaciones con sus ids reales. Se piden con los
+ * inactivos para poder mostrar valores ya asignados a piezas antiguas; los
+ * formularios solo OFRECEN los activos.
+ */
+export async function catalogosAdmin({ recargar = false } = {}) {
+  if (!catalogosEnCache || recargar) {
+    catalogosEnCache = pedir('GET', '/admin/catalogos', { consulta: { incluirInactivos: 'true' } })
+      .catch((e) => { catalogosEnCache = null; throw e; });
+  }
+  return catalogosEnCache;
+}
+
+/* ------------------------------ Inventario ------------------------------ */
+/** GET /api/admin/piezas — paginado en el servidor (nunca se descarga el inventario completo). */
+export const listarInventarioPagina = (filtros = {}, { senal } = {}) => pedir('GET', '/admin/piezas', { consulta: filtros, senal });
+export const obtenerPieza = (idPieza) => pedir('GET', `/admin/piezas/${id(idPieza)}`);
+/** POST /api/admin/piezas — nace como BORRADOR (sin código de inventario). */
+export const crearPieza = (cuerpo) => pedir('POST', '/admin/piezas', { cuerpo });
+/** PUT /api/admin/piezas/:id — cuerpo con `version` (409 si otra persona la cambió). */
+export const actualizarPieza = (idPieza, cuerpo) => pedir('PUT', `/admin/piezas/${id(idPieza)}`, { cuerpo });
+/** POST /api/admin/piezas/:id/aprobar — PostgreSQL asigna el código. No publica. */
+export const aprobarPieza = (idPieza, version) => pedir('POST', `/admin/piezas/${id(idPieza)}/aprobar`, { cuerpo: version === undefined ? {} : { version } });
+/** PUT /api/admin/piezas/:id/existencias — reemplaza la lista completa de ubicaciones de esa pieza. */
+export const actualizarExistencias = (idPieza, version, existencias) =>
+  pedir('PUT', `/admin/piezas/${id(idPieza)}/existencias`, { cuerpo: { version, existencias } });
+export const historialPrecios = (idPieza) => pedir('GET', `/admin/piezas/${id(idPieza)}/precios`);
+/**
+ * POST /api/admin/piezas/:id/fotos (multipart) — `archivos`: { 1: File, 2: File, 3: File }.
+ * Cada posición reemplaza la foto vigente de esa posición.
+ */
+export function subirFotos(idPieza, version, archivos) {
+  const fd = new FormData();
+  for (const pos of [1, 2, 3]) if (archivos[pos]) fd.append(`foto${pos}`, archivos[pos]);
+  fd.append('version', String(version));
+  return pedir('POST', `/admin/piezas/${id(idPieza)}/fotos`, { cuerpo: fd });
+}
+export const retirarFoto = (idPieza, idImagen, version) =>
+  pedir('DELETE', `/admin/piezas/${id(idPieza)}/fotos/${id(idImagen)}`, { cuerpo: { version } });
+/**
+ * DELETE /api/admin/piezas/:id — enviar a la papelera (borrado lógico, 204).
+ * Con `version`, el backend responde 409 si otra persona cambió la ficha.
+ */
+export const eliminarPieza = (idPieza, version) =>
+  pedir('DELETE', `/admin/piezas/${id(idPieza)}`, version === undefined ? {} : { cuerpo: { version } });
+
+/* ------------------------------ Papelera ------------------------------ */
+/** GET /api/admin/papelera — fichas eliminadas (paginado en el servidor; q, tipo, estado). */
+export const listarPapelera = (filtros = {}, { senal } = {}) => pedir('GET', '/admin/papelera', { consulta: filtros, senal });
+/** POST /api/admin/papelera/:id/restaurar — misma ficha y código; la publicación NO se reactiva. */
+export const restaurarPieza = (idPieza, version) => pedir('POST', `/admin/papelera/${id(idPieza)}/restaurar`, { cuerpo: { version } });
+/**
+ * DELETE /api/admin/papelera/:id — eliminación definitiva (solo fichas de la
+ * papelera). 501 si la base de datos aún no tiene la función de 003_papelera.sql.
+ */
+export const eliminarDefinitivamente = (idPieza, version) => pedir('DELETE', `/admin/papelera/${id(idPieza)}`, { cuerpo: { version } });
+/** GET /api/admin/papelera/limpieza — archivos de fichas eliminadas pendientes de borrar en Storage. */
+export const resumenLimpieza = () => pedir('GET', '/admin/papelera/limpieza');
+/** POST /api/admin/papelera/limpieza — reintentar ahora (el servidor también lo hace solo). */
+export const reintentarLimpieza = () => pedir('POST', '/admin/papelera/limpieza');
+
+/* ------------------------------ Publicaciones ------------------------------ */
+export const listarPublicacionesPagina = (filtros = {}, { senal } = {}) => pedir('GET', '/admin/publicaciones', { consulta: filtros, senal });
+export const estadoPublicacion = (idPieza) => pedir('GET', `/admin/publicaciones/${id(idPieza)}`);
+/** POST /api/admin/publicaciones { piezaId, nombre? } — nunca envía descuentos ni promociones. */
+export const publicar = (idPieza, { nombre } = {}) => pedir('POST', '/admin/publicaciones', { cuerpo: nombre ? { piezaId: idPieza, nombre } : { piezaId: idPieza } });
+export const pausarPublicacion = (idPieza) => pedir('POST', `/admin/publicaciones/${id(idPieza)}/pausar`, { cuerpo: {} });
+export const reactivarPublicacion = (idPieza) => pedir('POST', `/admin/publicaciones/${id(idPieza)}/reactivar`, { cuerpo: {} });
+
+/* --------------------- Sin backend todavía (pendientes) --------------------- */
+export const listarInventario = pendiente('Listado completo del inventario');
+export const listarPublicaciones = pendiente('Listado de publicaciones del prototipo');
+export const listarSolicitudes = pendiente('Solicitudes de clientes');
+export const cambiarEstadoSolicitud = pendiente('Solicitudes de clientes');
+export const importarFichas = pendiente('Importación desde Excel');
+export const sugerirAtributos = pendiente('Catalogación con IA');
+export const listarDiapositivas = pendiente('Diapositivas de la página de inicio');
+export const obtenerDiapositiva = pendiente('Diapositivas de la página de inicio');
+export const crearDiapositiva = pendiente('Diapositivas de la página de inicio');
+export const actualizarDiapositiva = pendiente('Diapositivas de la página de inicio');
+export const cambiarEstadoDiapositiva = pendiente('Diapositivas de la página de inicio');
+export const eliminarDiapositiva = pendiente('Diapositivas de la página de inicio');
+export const ordenarDiapositivas = pendiente('Diapositivas de la página de inicio');
+/** En el modo real no hay datos de ejemplo que restablecer. */
+export async function restablecerDatos() {}

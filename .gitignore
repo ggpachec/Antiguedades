@@ -1,0 +1,31 @@
+# El backend vive en su propio repositorio privado (Antiguedades-backend).
+# Estas reglas evitan publicar por accidente archivos sensibles o innecesarios
+# en GitHub Pages.
+
+# Variables de entorno y credenciales
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+*-credentials.json
+secrets/
+
+# Dependencias y logs (por si se usan herramientas de npm)
+node_modules/
+*.log
+npm-debug.log*
+
+# macOS y editores
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp

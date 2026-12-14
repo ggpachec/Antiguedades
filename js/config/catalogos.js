@@ -15,8 +15,11 @@ export const TIPOS = {
   billete:     { id: 'billete',     nombre: 'Billete',          plural: 'Billetes',         prefijo: 'BI',   zona: 'billetes', forma3d: 'plano' },
   loteBillete: { id: 'loteBillete', nombre: 'Set / lote de billetes', plural: 'Sets de billetes', prefijo: 'L-BI', zona: 'billetes', forma3d: 'estuche' },
   medalla:     { id: 'medalla',     nombre: 'Medalla',          plural: 'Medallas',         prefijo: 'ME',   zona: 'medallas', forma3d: 'disco' },
+  // Fase 6B: el esquema de PostgreSQL admite lotes de medallas. Solo existen en
+  // el modo real (el formulario simulado del prototipo no los ofrece).
+  loteMedalla: { id: 'loteMedalla', nombre: 'Set / lote de medallas', plural: 'Sets de medallas', prefijo: 'LO-ME', zona: 'medallas', forma3d: 'estuche', soloReal: true },
 };
-export const ES_LOTE = (tipo) => tipo === 'loteMoneda' || tipo === 'loteBillete';
+export const ES_LOTE = (tipo) => tipo === 'loteMoneda' || tipo === 'loteBillete' || tipo === 'loteMedalla';
 
 /** Periodos según el documento del cliente. `hasta` inclusivo. */
 export const PERIODOS = [
@@ -119,3 +122,72 @@ export const NOVEDAD = [
   { id: 'semana', nombre: 'Última semana',  dias: 7 },
   { id: 'mes',    nombre: 'Último mes',     dias: 31 },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Fase 6B: valores del esquema de PostgreSQL y filtros por categoría   */
+/* ------------------------------------------------------------------ */
+
+/** Códigos del esquema → nombre visible. */
+export const NOMBRES_TIPO_EMISION = { CIRCULANTE: 'Circulante', CONMEMORATIVA: 'Conmemorativa', PROOF: 'Proof', BULLION: 'Bullion', DE_COLECCION: 'De colección' };
+export const NOMBRES_TIPO_EMISOR = {
+  BANCO_PRIVADO: 'Bancos privados', BANCO_CENTRAL_PAPEL: 'Bancos centrales en papel',
+  BANCO_CENTRAL_HIBRIDOS_POLIMEROS: 'Bancos centrales polímeros o híbridos', VARIOS: 'Varios emisores',
+};
+/** Tipos de medalla del esquema. Opciones PENDIENTES de confirmación del cliente (README). */
+export const NOMBRES_TIPO_MEDALLA = {
+  OFICIALES_GOBIERNO: 'Oficiales de gobierno', INSTITUCIONALES: 'Institucionales', EVENTOS_FAMILIARES: 'Eventos familiares',
+  PREMIOS_CERTAMENES: 'Premios y certámenes', DEPORTIVAS: 'Deportivas', PROCLAMACIONES_JURAS: 'Proclamaciones y juras',
+  CONDECORACIONES: 'Condecoraciones',
+};
+export const NOMBRES_TEMATICA = {
+  CONMEMORATIVOS_ANIVERSARIOS: 'Conmemorativos y aniversarios', PERSONAJES_HISTORICOS: 'Personajes históricos',
+  FAUNA_ANIMALES: 'Fauna y animales', FLORA_NATURALEZA: 'Flora y naturaleza', ARQUITECTURA_INGENIERIA: 'Arquitectura e ingeniería',
+  TRANSPORTE: 'Transporte', CULTURA_ARTE_CIENCIA: 'Cultura, arte y ciencia', VARIOS: 'Varios',
+};
+/** Etiqueta de continente (prototipo) ↔ código del esquema. */
+export const CODIGO_CONTINENTE = { 'América': 'AMERICA', 'Europa': 'EUROPA', 'Asia': 'ASIA', 'África': 'AFRICA', 'Oceanía y reg. polares': 'OCEANIA_POLARES' };
+export const CODIGO_EMISION = Object.fromEntries(Object.entries(NOMBRES_TIPO_EMISION).map(([k, v]) => [v, k]));
+
+/** Periodos del filtro público con sus rangos (requisito 20.3). */
+export const PERIODOS_FILTRO = [
+  { id: 'SIGLO_XXI', nombre: 'Siglo XXI (desde 2001)' },
+  { id: 'SIGLO_XX', nombre: 'Siglo XX (1901–2000)' },
+  { id: 'SIGLO_XIX', nombre: 'Siglo XIX (1801–1900)' },
+  { id: 'EPOCA_MODERNA', nombre: 'Época moderna (1451–1800)' },
+  { id: 'MEDIEVAL', nombre: 'Medieval (500–1450 d. C.)' },
+  { id: 'ANTIGUO', nombre: 'Antiguo (antes de 500 d. C., incluye a. C.)' },
+];
+
+/**
+ * Grupos de calidad del filtro (requisito 20.3). `graduada: true` = piezas
+ * encapsuladas o graduadas por una certificadora (filtro graduada=true).
+ */
+export const CALIDADES_FILTRO = {
+  monedas: [
+    { id: 'unc', nombre: 'UNC, BU y MS' }, { id: 'xfau', nombre: 'XF y AU' }, { id: 'vf', nombre: 'VF o menor' },
+    { id: 'encapsuladas', nombre: 'Encapsuladas (graduadas)', graduada: true },
+  ],
+  billetes: [
+    { id: 'unc', nombre: 'UNC' }, { id: 'xfau', nombre: 'XF y AU' }, { id: 'vf', nombre: 'VF o menor' },
+    { id: 'graduados', nombre: 'Graduados', graduada: true },
+  ],
+};
+
+/**
+ * Filtros por categoría, en el orden pedido por el cliente (requisito 20.3).
+ * '' = todo el catálogo: filtros comunes PROVISIONALES hasta que se elija un tipo.
+ */
+export const FILTROS_POR_ZONA = {
+  '': ['pais', 'continente', 'periodo', 'calidad', 'precio', 'lotes'],
+  monedas: ['pais', 'continente', 'periodo', 'calidad', 'material', 'precio', 'lotes'],
+  billetes: ['pais', 'continente', 'emisor', 'calidad', 'precio', 'lotes'],
+  medallas: ['pais', 'continente', 'tipoMedalla', 'periodo', 'emision', 'calidad', 'material', 'precio', 'lotes'],
+};
+/** Periodos ofrecidos en Medallas (requisito 20.3: siglos XXI, XX y XIX). */
+export const PERIODOS_MEDALLAS = ['SIGLO_XXI', 'SIGLO_XX', 'SIGLO_XIX'];
+
+/** Rango de precios → límites exactos en texto para el backend (sin coma flotante). */
+export const LIMITES_RANGO_PRECIO = { p1: [null, '10'], p2: ['10.01', '30'], p3: ['30.01', '50'], p4: ['50.01', '100'], p5: ['100.01', null] };
+
+/** Etiqueta «Nuevo»: meses calendario desde la fecha de ingreso al inventario. */
+export const MESES_NOVEDAD = 4;

@@ -1,1 +1,466 @@
-# Antiguedades
+# De Colección · Frontend
+
+Sitio de la tienda de antigüedades numismáticas **De Colección**: catálogo
+público, ficha de pieza, sala virtual y administración del inventario.
+HTML, CSS y JavaScript con módulos ES, **sin framework ni dependencias**.
+
+El mismo código funciona en dos modos:
+
+| Modo | Datos | Para qué |
+|------|-------|----------|
+| **Demostración** (por defecto) | API simulada en el navegador (`js/servicios/api-simulada.js`, datos de ejemplo de `data/semilla.json` guardados en `localStorage`) | GitHub Pages y presentaciones. Funciona sin backend. |
+| **Real** | Backend De Colección (`Antiguedades-backend`: Node + Express + PostgreSQL + Supabase Storage) | Trabajo con el inventario real. |
+
+Nunca se mezclan: en el modo real no se cargan los datos de ejemplo, no hay
+respaldo simulado si el backend falla y no se finge ningún éxito. Lo que el
+backend todavía no ofrece se muestra como **pendiente** sin hacer peticiones.
+
+---
+
+## Ejecutar en desarrollo
+
+Requisitos: Node 20 o superior (para las pruebas) y Python 3 (servidor
+estático; sirve cualquier otro). **No abras `index.html` con `file://`.**
+
+**Regla del mismo nombre de host**: frontend y backend deben usar el mismo
+nombre (los dos `127.0.0.1` o los dos `localhost`, nunca mezclados). La
+cookie de sesión es `SameSite=Lax`; con nombres distintos el navegador la
+trata como de otro sitio y la sesión no funciona. El frontend deriva la
+dirección del backend del nombre de host de la página (mismo host, puerto
+3000), así que basta con abrir la página con el nombre correcto.
+
+### Solo demostración
+
+```bash
+cd ~/Desktop/Antiguedades
+```
+
+```bash
+python3 -m http.server 5500 --bind 127.0.0.1
+```
+
+Abre `http://127.0.0.1:5500/`.
+
+### Modo real (con el backend)
+
+1. En el `.env` del backend, `CORS_ORIGINS` debe incluir exactamente el
+   origen del frontend: `http://127.0.0.1:5500` (y `HOST=127.0.0.1`, que es
+   el valor por defecto). No hace falta cambiar ninguna otra opción de
+   seguridad: ni CORS, ni CSRF, ni cookies, ni Helmet.
+2. Arranca el backend (terminal 1):
+
+```bash
+cd ~/Desktop/Antiguedades-backend && npm run dev
+```
+
+3. Sirve el frontend (terminal 2):
+
+```bash
+cd ~/Desktop/Antiguedades && python3 -m http.server 5500 --bind 127.0.0.1
+```
+
+4. Abre `http://127.0.0.1:5500/?modo=real`. El modo se recuerda en este
+   navegador (`localStorage`, clave `decoleccion.modo`, solo la palabra
+   `real` o `simulado`). Para volver: botón **Ver demostración** de la franja
+   superior o `?modo=simulado`.
+
+Si usas `localhost`, usa `localhost` en las dos direcciones y en
+`CORS_ORIGINS`.
+
+### Configuración
+
+Todo está en `js/config/entorno.js`:
+
+| Clave | Por defecto | Uso |
+|-------|-------------|-----|
+| `modoPorDefecto` | `'simulado'` | Modo sin `?modo=` ni preferencia guardada. GitHub Pages sigue en demostración. |
+| `apiBase` | `null` | Dirección fija del backend (para un despliegue). Con `null` se deriva de la página **solo** en hosts de desarrollo (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`, `*.test`). |
+| `puertoDesarrollo` | `3000` | Puerto del backend local. |
+| `tiempoEsperaMs` | `20000` | Tiempo máximo por petición. |
+
+La dirección del backend **no** se puede cambiar desde la URL (evita que un
+enlace manipulado envíe credenciales a otro servidor). No hay claves ni
+secretos en el frontend.
+
+---
+
+## Arquitectura
+
+```
+index.html ─ js/app.js                 enrutador por hash, cabecera, sesión, vistas
+  js/config/entorno.js                 modo (simulado | real) y dirección del backend
+  js/servicios/api.js                  FACHADA: misma interfaz para las vistas; delega en una implementación
+     ├─ api-simulada.js                demostración (sin cambios de contrato)
+     └─ api-http.js                    modo real: endpoints del backend
+          ├─ http.js                   cliente HTTP: credentials include, JSON/FormData, errores, tiempo, cancelación
+          └─ adaptadores.js            contratos del backend ↔ modelos de las vistas (funciones puras, probadas)
+  js/vistas/publico.js                 inicio, catálogo, ficha (+ sala virtual, sin cambios)
+  js/vistas/admin.js                   administración de la demostración (añade «Eliminar» por fila y el botón «Papelera»)
+  js/vistas/admin-real.js              administración del modo real: inventario, formulario, publicaciones
+  js/vistas/pendiente.js               pantallas y avisos «pendiente» del modo real
+  js/admin/campos-reales.js            campos del formulario por tipo, según el esquema
+  js/vistas/papelera.js                papelera (ambos modos) y diálogo «Enviar a la papelera» del inventario
+  js/admin/seleccion.js                selección múltiple, pausa en lote, acciones en lote con detención, reunir páginas
+  js/admin/sugerencias.js              preparación para Gemini (fusión de sugerencias; sin llamadas)
+  css/integracion.css                  estilos nuevos de esta fase (base.css y sala.css no cambian)
+pruebas/*.test.mjs                     pruebas automáticas (node:test)
+```
+
+### Cliente HTTP (`js/servicios/http.js`)
+
+- Dirección central, `credentials: 'include'` y `Accept: application/json`.
+  **Nunca** fija `Origin` (lo pone el navegador; el backend lo usa como
+  protección CSRF).
+- JSON con `Content-Type: application/json`; `FormData` sin `Content-Type`
+  (el navegador agrega el `boundary`).
+- 204 → `null`. Errores con el formato del backend `{ mensaje, detalle }` →
+  `ErrorApi` con `estado`, `tipo` y `detalle`:
+
+| Estado | `tipo` | Tratamiento en la interfaz |
+|--------|--------|----------------------------|
+| 400 | `solicitud` | Mensaje del backend |
+| 401 | `sesion` | Fuera de `/sesion` dispara el evento de sesión vencida: se pide ingresar de nuevo **sin perder lo escrito** |
+| 403 | `permiso` | Mensaje |
+| 404 | `noEncontrado` | Estado «no disponible» |
+| 409 | `conflicto` | «Otra persona modificó…» + botón **Recargar la ficha vigente**; nunca se sobrescribe |
+| 413 | `tamano` | Foto demasiado grande, marcada en su casilla |
+| 422 | `validacion` | Errores por campo (`detalle`) junto a cada campo; los datos se conservan |
+| 429 | `limite` | Mensaje + `Retry-After` |
+| 5xx | `servidor` | Mensaje genérico |
+| red / tiempo | `conexion` | «No se pudo conectar…» + **Reintentar** |
+
+- Doble clic: `unaALaVez()` (guardar, aprobar, publicar, pausar).
+  Búsquedas: `crearUltimaPeticion()` cancela la anterior y descarta
+  respuestas viejas. Lotes: `enLotes()` con concurrencia limitada.
+- La consola solo registra `[API] estado tipo`: nunca cuerpos, correos,
+  contraseñas ni URLs firmadas.
+
+### Sesión
+
+`POST /api/sesion` (ingresar), `GET /api/sesion` (restaurar al recargar),
+`DELETE /api/sesion` (salir). La sesión vive **solo** en la cookie HttpOnly
+del backend: el frontend no guarda contraseñas, tokens ni identificadores en
+`localStorage` ni `sessionStorage`. Tras ingresar, el rol `ENCARGADO` va a
+la administración. Credenciales incorrectas, sesión vencida y falta de
+conexión se distinguen. Si el backend no responde, el cierre de sesión **no**
+se finge. En el modo real no hay registro público de clientes ni
+recuperación de contraseña (se indica en el formulario).
+
+---
+
+## Funciones del modo real
+
+| Área | Estado | Detalle |
+|------|--------|---------|
+| Catálogo público, ficha, países | **Conectado** | `GET /api/piezas` (paginado en el servidor, 24 por página), `/api/piezas/:id`, `/api/catalogos/paises`. Sin facetas (no se inventan conteos). Piezas agotadas visibles como «No disponible»; una pieza no publicada muestra «Pieza no disponible». |
+| Inicio | **Conectado** | Nuevos ingresos reales (`orden=novedades`); el buscador abre el catálogo real con el término. Sin diapositivas en el backend: se muestra el banner institucional de respaldo (sin piezas ficticias). |
+| Sesión del encargado | **Conectado** | Ver arriba. |
+| Inventario | **Conectado** | Listado paginado (25), búsqueda, filtros (tipo, estado, disponibilidad, ubicación, orden), indicadores, existencias por ubicación, historial de precios. |
+| Formulario de piezas | **Conectado** | Los 6 tipos del esquema; borrador incompleto; edición; fotos; aprobación. |
+| Publicaciones | **Conectado** | Filtros, búsqueda `q`, publicar, pausar, reactivar, selección múltiple y pausa en lote. |
+| Papelera | **Conectado** | Enviar a la papelera desde el inventario, listar, buscar, restaurar, eliminar definitivamente (individual, en lote y «Vaciar papelera»). La eliminación definitiva responde 501 hasta que se aplique `database/003_papelera.sql` en el backend; la interfaz lo dice sin fingir éxito. |
+| Registro de clientes, recuperación, cuenta, favoritos, solicitudes, «Avísame» | Pendiente | Avisos «pendiente», sin peticiones. |
+| Diapositivas del inicio (administración), etiquetas, importación de Excel, solicitudes (administración) | Pendiente | Pantalla «pendiente» con enlace a la demostración. |
+| Sala virtual | Pendiente en modo real | Sin cambios; en modo real muestra «pendiente» (el backend no tiene galería). En la demostración funciona igual que antes. |
+| Gemini, promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
+
+### Formulario real (`#admin-nueva`, `#admin-editar-<id>`)
+
+- **Catálogos** de `GET /api/admin/catalogos?incluirInactivos=true`: se ven
+  nombres y se envían ids. Para valores nuevos solo se ofrecen registros
+  activos; un valor inactivo **ya asignado** se muestra «(inactivo)» para no
+  perderlo. Materiales filtrados por grupo según el tipo (billetes: grupo de
+  billetes; resto: grupo de monedas y medallas). Nunca se crean registros de
+  catálogo desde el navegador ni se sustituyen valores desconocidos.
+- **Países**: pieza individual: un país (selector, Ecuador primero si existe).
+  Lotes: varios países + casilla «Países varios».
+- **Año**: `anioInicio`, `anioFin` (intervalo, solo monedas), `era` (a. C.
+  solo monedas); el periodo se propone desde el año como en PostgreSQL y se
+  puede fijar a mano.
+- **Existencias por ubicación** (requisito 20.4): tabla editable
+  Ubicación / Cantidad, agregar y quitar filas, total; sin cantidades
+  negativas ni ubicaciones repetidas; pieza individual: hasta 2 ubicaciones.
+  Es **un solo artículo** aunque esté en varias ubicaciones.
+- **Fotos**: 3 casillas (anverso de presentación, reverso, detalle); JPG, PNG
+  o WebP hasta 8 MB; vista previa local con `URL.createObjectURL` (se revoca
+  al cambiar o salir); se envían como `FormData` con `foto1`/`foto2`/`foto3`
+  y la `version`. Las URLs firmadas se muestran pero no se guardan; si una
+  vence, la ficha se vuelve a pedir (como mucho cada 30 s). Nada de Base64 ni
+  fotos en `localStorage`.
+- **Flujo y versión**: «Guardar borrador» crea (`POST`, 201) y cambia la
+  dirección a `#admin-editar-<id>` sin recargar; los siguientes guardados son
+  `PUT` con **solo lo que cambió** + `version`. Después se suben fotos, se
+  retiran las marcadas y, si se pidió, se aprueba (`POST …/aprobar` con la
+  versión vigente). Aprobar un borrador existente **no** crea otro. El
+  código de inventario lo genera la base de datos al aprobar y se muestra en
+  un aviso; el frontend nunca lo genera. Aprobar **no** publica.
+- **Validación previa** con las mismas reglas que el backend (obligatorios
+  para aprobar, formatos, límites); el backend sigue siendo la autoridad y
+  sus 422 se muestran por campo. Al corregir un campo su aviso desaparece.
+- **Errores parciales**: si la ficha se guardó pero las fotos fallaron, se
+  dice exactamente eso y lo escrito se conserva para reintentar.
+- Solo se envían campos que aplican al tipo. **Campos del prototipo sin
+  columna en el esquema** (no se envían; documentados en
+  `CAMPOS_SIN_ESQUEMA`): `estadoLote` (estado del set), `automatico`,
+  `factorIncremento` y `metalReferencia` en la interfaz (precio automático por
+  oro/plata, fuera de alcance), visitas y promociones.
+- La eliminación de fichas no se ofrece en la interfaz real (sí existe en la
+  API del frontend para una fase posterior).
+
+### Publicaciones (`#admin-publicaciones`)
+
+Pestañas con los filtros del backend, búsqueda por nombre, código,
+denominación, país o año (`q`, enviada al servidor con espera de 300 ms y
+cancelación de la anterior), paginación, «Ver en el catálogo». Una pieza
+**aprobada** no es una pieza **publicada**: el estado se muestra por
+separado y los motivos que impiden publicar (borrador, falta foto 1…) se
+listan.
+
+**Selección múltiple** (requisito 20.5): casilla por fila y «seleccionar
+página»; la selección se conserva al cambiar de página o de filtro.
+**Pausar seleccionadas** pide confirmación y reutiliza el endpoint individual
+con concurrencia 3; el resultado informa completadas, fallidas (con el
+mensaje del backend) y omitidas (no estaban activas). «Configurar promoción»
+aparece desactivado: la selección queda preparada para esa fase.
+
+### Papelera (`#admin-papelera`)
+
+Disponible en los **dos modos** (`js/vistas/papelera.js` usa la fachada; en
+la demostración la papelera vive en el almacenamiento local, como el resto de
+los datos de ejemplo). Tres acciones claramente distintas:
+
+1. **Enviar a la papelera** — botón «Eliminar» en cada fila del inventario
+   (y «Eliminar ficha» en el formulario de la demostración). El diálogo
+   nombra la ficha (título y código) y, si está publicada, avisa que saldrá
+   del catálogo y que su publicación quedará pausada. Envía la `version`
+   de la fila (409 → aviso y recarga). Al confirmar se recargan la lista,
+   los indicadores y el contador. Cancelar no envía nada.
+2. **Restaurar** — en la papelera, por fila o en lote. Devuelve la misma
+   ficha (id, código, fotos, existencias, precios) al inventario; si estaba
+   publicada, su publicación sigue **pausada** y el aviso lo dice.
+3. **Eliminar definitivamente** — solo desde la papelera. Pide marcar
+   «Entiendo que esta acción no se puede deshacer»; «Vaciar papelera» pide
+   además escribir `VACIAR`. Si la ficha tiene registros que se conservan
+   (solicitudes, promociones, importación, IA, diapositivas…), el backend la
+   rechaza con el motivo y la ficha se queda en la papelera.
+   El backend confirma primero en PostgreSQL y borra las fotos después: si
+   Storage falla, la ficha **ya está eliminada** (no se puede restaurar) y el
+   aviso dice que algunas fotografías se borrarán más tarde. Arriba de la
+   papelera aparece «N archivos … pendientes de borrar en Storage» con
+   **Reintentar ahora** (el servidor también reintenta solo, incluso tras
+   reiniciarse). En el resultado de un lote se cuentan las eliminadas con
+   limpieza pendiente.
+
+El botón «Papelera (N)» junto a «Nueva ficha» y «Publicaciones» muestra el
+total con una consulta de un elemento. La papelera tiene búsqueda (nombre,
+denominación, código; espera de 300 ms y cancelación de la anterior), filtro
+por tipo, paginación del servidor, foto principal, tipo, estado original y
+fecha de eliminación (con quién la eliminó), estados de carga, vacío y error
+con «Reintentar».
+
+**Lotes** (`aplicarEnLote`, concurrencia 2): restaurar o eliminar las
+seleccionadas reutiliza los endpoints individuales; un diálogo de progreso
+permite **Detener** (lo que ya empezó termina; el resto queda «sin
+procesar» y en la papelera). El resultado lista completadas y fallidas con
+el mensaje del backend; las fallidas siguen seleccionadas. «Vaciar
+papelera» primero **lee todas las páginas** (`reunirTodas`, máx. 2000) y
+después elimina, para no desplazar páginas mientras borra; se desactiva si
+hay búsqueda o filtro. Mientras una operación está en curso los demás
+botones se bloquean (sin solicitudes duplicadas).
+
+### Catálogo público (requisitos 20.1–20.3)
+
+- **Tarjetas**: sin el texto dorado sobre el nombre; etiqueta **Nuevo** en la
+  esquina cuando la fecha de ingreso tiene menos de 4 meses calendario
+  (calculado por el backend en cada consulta; en la demostración, por la
+  misma regla en `reglas.esNuevo`). La etiqueta caduca sola.
+- **Orden por defecto «Novedades primero»**: las piezas nuevas van primero y
+  el orden se aplica **antes de paginar** (en el SQL del backend y en la
+  API simulada). «Más vistas» está desactivado en modo real (el backend no
+  cuenta visitas).
+- **Se quitó la barra secundaria de categorías**: la categoría se elige en el
+  menú principal (Monedas, Billetes, Medallas, Catálogo).
+- **Filtros por categoría** (`FILTROS_POR_ZONA` en `js/config/catalogos.js`;
+  Ecuador primero en País, sin seleccionarlo):
+
+| Categoría | Filtros |
+|-----------|---------|
+| Monedas | País, Continente, Periodo, Calidad, Material, Rango de precios, Sets y lotes |
+| Billetes | País, Continente, Emisor, Calidad (UNC · XF/AU · VF o menor · Graduados), Rango de precios, Sets y lotes |
+| Medallas | País, Continente, Tipo de medalla, Periodo (XXI, XX, XIX), Tipo de emisión, Calidad, Material, Rango de precios, Sets y lotes |
+| Todo el catálogo | Provisional: País, Continente, Periodo, Calidad, Rango de precios, Sets y lotes |
+
+  Periodos: Siglo XXI (desde 2001), XX (1901–2000), XIX (1801–1900), Época
+  moderna (1451–1800), Medieval (500–1450 d. C.), Antiguo (antes de 500 d. C.,
+  incluye a. C.). Calidad: UNC/BU/MS · XF/AU · VF o menor · Encapsuladas (en
+  billetes, «Graduados»); «Encapsuladas/Graduados» = `graduada=true`. Rango de
+  precios: una sola opción. En «Más filtros»: año, novedad de publicación y
+  ocultar no disponibles.
+  **Pendientes de confirmación del cliente**: las opciones de *Tipo de
+  medalla* (hoy los 7 valores del esquema) y el *Tipo de emisión* en medallas
+  (el esquema solo lo registra en monedas; en modo real el filtro aparece
+  como pendiente).
+- **Ficha** (20.2): la descripción va bajo la imagen; no se repiten nombre,
+  país ni denominación en los atributos; se conservan el visor y los botones
+  de guardar y consultar (en modo real abren el aviso «pendiente»).
+
+### Preparación para Gemini (siguiente fase; no implementado)
+
+El formulario real ya tiene el punto de enlace: `ctx.aplicarSugerenciasFicha`
+usa `fusionarSugerencias()` (`js/admin/sugerencias.js`), que acepta solo
+campos permitidos que aplican al tipo y ids de catálogo **existentes y
+activos**, y nunca precio, calidad, fecha de ingreso ni existencias. Los
+valores aplicados quedan marcados «Valor sugerido por IA» con **Aceptar** /
+**Descartar** (descartar restaura el valor anterior; editar el campo lo
+acepta). El botón «Sugerir atributos con IA (próximamente)» está desactivado.
+No hay sugerencias simuladas en el modo real.
+
+---
+
+## Seguridad en el frontend
+
+- Todo el texto dinámico pasa por `esc()`; las URLs de imagen pasan por
+  `urlImagenSegura()` (https, http local, `blob:` y `data:image/…`; nada
+  más).
+- Sin secretos ni claves en el código; sin acceso directo a Supabase.
+- Sin datos de sesión en el almacenamiento del navegador. Solo se guardan
+  la preferencia de modo (`localStorage`) y los filtros del catálogo de la
+  visita (`sessionStorage`, uno por modo).
+- La autorización la decide siempre el backend; ocultar un botón no es
+  seguridad.
+
+---
+
+## Pruebas automáticas
+
+```bash
+cd ~/Desktop/Antiguedades && npm test
+```
+
+Sin dependencias ni red: `node --test` con `fetch` falsos. 93 pruebas en
+`pruebas/`:
+
+- `entorno-http.test.mjs`: modo por defecto y `?modo=`, mismo nombre de host,
+  JSON/FormData sin `Content-Type`, 204, 401 y evento de sesión, todos los
+  estados de error, sin conexión y tiempo agotado, respuestas viejas
+  descartadas, doble clic, lotes con concurrencia limitada.
+- `adaptadores.test.mjs`: URLs seguras, tarjeta y ficha públicas, filtros →
+  parámetros, Ecuador primero, payload de creación y de edición (diff +
+  versión), reglas por tipo, validaciones, existencias por ubicación,
+  catálogos con inactivos, listados de administración, selección múltiple,
+  pausa en lote, **Nuevo** (4 meses calendario y caducidad), tarjeta sin
+  texto dorado, escape de HTML, sugerencias de IA.
+- `api-real.test.mjs`: la fachada en modo real contra un backend falso:
+  sin datos simulados ni respaldo, funciones pendientes sin peticiones,
+  sesión, catálogos, borrador → fotos → aprobar con versión, 409, existencias,
+  paginación del inventario, publicaciones con `q`.
+- `api-simulada.test.mjs`: la demostración sigue funcionando; **novedades
+  antes de paginar**; filtros nuevos.
+- `papelera.test.mjs` (demostración + lógica pura): 401 sin sesión; enviar
+  una ficha publicada (sale del inventario y del catálogo, publicación
+  pausada, mismo código); 409 por versión; búsqueda y paginación; restaurar
+  sin republicar; rechazo de fichas activas y de fichas con solicitudes;
+  eliminación permitida sin reutilizar el código (limpieza «completa», sin
+  pendientes); `filaPapelera`, `aplicarEnLote` (fallos, **detener**,
+  concurrencia), `reunirTodas`, selección con versión vigente, contador,
+  aviso de limpieza pendiente.
+- `papelera-real.test.mjs` (modo real, backend falso): rutas, métodos y
+  cuerpos con `version`; 409, 501, 502, 403 y 401 llegan como error (nunca
+  éxito); eliminada con limpieza «pendiente» (éxito con aviso); resumen y
+  reintento de la limpieza; identificador codificado.
+
+Las del backend: `cd ~/Desktop/Antiguedades-backend && npm test`.
+
+---
+
+## Prueba manual en el navegador (inventario real)
+
+Esta prueba **escribe en la base de datos real**: hazla tú, con la cuenta
+del encargado, y solo con la moneda de prueba (`MO-ECU-1978-001`, 1 sucre).
+Al terminar debe quedar **sin publicar** (pausada), como está ahora.
+
+1. Arranca backend y frontend (sección «Modo real») y abre
+   `http://127.0.0.1:5500/?modo=real`. La franja superior dice «Modo real».
+2. **Sin sesión**: el catálogo muestra solo piezas publicadas (la moneda de
+   prueba no aparece mientras esté pausada). Abre `#admin`: pide ingresar.
+3. Ingresa con una contraseña incorrecta: «Correo o contraseña
+   incorrectos», el campo se vacía. Ingresa con la correcta: vas al
+   inventario.
+4. Recarga la página: la sesión se restaura (cookie del backend).
+5. **Inventario**: busca `MO-ECU-1978`; filtra por estado «Aprobada», por
+   ubicación y por disponibilidad; cambia de página si hay más de 25.
+6. **Existencias**: botón «Existencias» de la moneda; comprueba el total (3).
+   Prueba una ubicación repetida o una cantidad negativa: se rechaza sin
+   guardar. Cancela sin guardar (o guarda el mismo valor).
+7. **Precios**: botón «Precios»: se ve el historial.
+8. **Ficha**: «Editar». Comprueba país, año, calidad, existencias y las 2
+   fotos. Cambia solo «Notas públicas» y guarda: «Guardado: datos de la
+   ficha». Deshaz el cambio y guarda de nuevo.
+9. **Conflicto**: abre la misma ficha en dos pestañas, guarda un cambio en
+   una y luego otro en la segunda: aparece «Otra persona modificó esta
+   ficha» y «Recargar la ficha vigente». Recarga y deja los datos como
+   estaban.
+10. **Borrador** (opcional; crea un artículo real): «Nueva ficha», tipo
+    Moneda, solo denominación → «Guardar borrador» (estado Borrador, sin
+    código). «Guardar y aprobar» con campos vacíos: errores por campo, los
+    datos siguen ahí. Si no quieres conservarlo, envíalo a la papelera
+    («Eliminar» en su fila) y restáuralo o déjalo ahí (ver abajo).
+11. **Publicaciones**: busca `sucre`; la moneda aparece «Pausada». Pulsa
+    «Reactivar»: pasa a «Publicada».
+12. **Catálogo público** (otra ventana privada, sin sesión): la moneda
+    aparece con precio $18,00, foto y, si su fecha de ingreso tiene menos de
+    4 meses, la etiqueta «Nuevo»; filtra por País → Ecuador y Calidad; abre
+    la ficha (descripción bajo la imagen).
+13. **Pausa en lote**: en Publicaciones, marca la casilla de la moneda →
+    «Pausar seleccionadas» → confirma. Resultado: «1 pausadas
+    correctamente». En la ventana privada, la ficha muestra «Pieza no
+    disponible».
+14. **Cierre**: comprueba en Publicaciones que la moneda queda **Pausada**
+    (sin publicar) y pulsa «Cerrar sesión»: `#admin` vuelve a pedir ingresar.
+
+**Papelera** (solo con una ficha creada para la prueba, nunca con fichas
+reales del cliente; la eliminación definitiva requiere que el backend tenga
+aplicado `database/003_papelera.sql`, si no responde «todavía no está
+habilitada» y no borra nada):
+
+15. En el inventario, «Eliminar» en el borrador de prueba → el diálogo lo
+    nombra → «Cancelar»: no cambia nada. Repite y confirma: sale de la
+    lista, bajan los indicadores y el botón pasa a «Papelera (1)».
+16. «Papelera»: aparece con tipo, estado original y fecha. Búscalo por su
+    nombre. «Restaurar»: vuelve al inventario con el mismo id (y código si
+    lo tenía).
+17. Envíalo otra vez a la papelera y pulsa «Eliminar definitivamente»: el
+    botón está desactivado hasta marcar la casilla. Con 003 aplicado
+    desaparece («Ficha eliminada definitivamente»); sin 003, aviso
+    «pendiente de migración» y sigue ahí. Si Storage fallara, el aviso dice
+    que las fotos se borrarán más tarde y arriba aparece «Reintentar ahora».
+
+Si algo falla con «No se pudo conectar», revisa que backend y frontend usen
+el mismo nombre de host y que `CORS_ORIGINS` tenga el origen exacto.
+
+---
+
+## Limitaciones conocidas
+
+- Sin facetas (contadores por filtro) en modo real; sin visitas ni orden por
+  visitas.
+- Los datos de la demostración no tienen emisor ni tipo de medalla: esos
+  filtros no devuelven piezas en la demostración. Todas sus piezas tienen la
+  misma fecha de ingreso de ejemplo, así que en la demostración todas son
+  «Nuevo» durante 4 meses.
+- Diapositivas, galería de la sala, cuentas de clientes, favoritos,
+  solicitudes, Excel, Gemini y promociones: pendientes de backend.
+- La eliminación definitiva depende de `database/003_papelera.sql` en el
+  backend (no aplicado). Sin purga automática de la papelera; «Vaciar
+  papelera» procesa como máximo 2000 fichas por vez y reutiliza el endpoint
+  individual.
+- El logotipo `assets/marca/logo.svg` aún no está en el repositorio (ver
+  `assets/marca/LEEME.md`); el navegador registra un 404 hasta que se añada.
+
+---
+
+## Despliegue en GitHub Pages
+
+No cambia: Pages sirve la demostración (modo por defecto). El modo real en
+Pages no funciona hasta configurar `apiBase` con un backend desplegado (con
+HTTPS, `CORS_ORIGINS` y cookie segura): fuera del alcance de esta fase.

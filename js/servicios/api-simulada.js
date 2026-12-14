@@ -13,7 +13,7 @@
  */
 import { cargar, guardar, restablecer, sesion } from './almacen.js';
 import * as R from '../dominio/reglas.js';
-import { TIPOS, ES_LOTE, RANGOS_PRECIO, NOVEDAD } from '../config/catalogos.js';
+import { TIPOS, ES_LOTE, RANGOS_PRECIO, NOVEDAD, CALIDADES_FILTRO } from '../config/catalogos.js';
 import * as INI from '../dominio/inicio.js';
 
 const espera = (ms = 120) => new Promise(r => setTimeout(r, ms));
@@ -38,6 +38,9 @@ async function db() {
   // Migración: datos guardados por versiones anteriores no tienen diapositivas de inicio.
   // Solo se agrega la colección nueva; el resto de los datos no se toca.
   if (!Array.isArray(d.diapositivas)) { d.diapositivas = INI.diapositivasIniciales(ahora()); cambio = true; }
+  // Papelera (fase 6B): fichas eliminadas lógicamente y códigos ya usados que no se reasignan.
+  if (!Array.isArray(d.papelera)) { d.papelera = []; cambio = true; }
+  if (!Array.isArray(d.codigosRetirados)) { d.codigosRetirados = []; cambio = true; }
   if (cambio) guardar();
   return d;
 }
@@ -54,8 +57,12 @@ const esPublica = (p) => p.estado === 'PUBLICADA' && p.publicacion?.activo;
 /** Vista pública de una pieza: sin datos internos. */
 function vistaPublica(p) {
   const { ubicacion, historialPrecios, sugerenciasIA, automatico, factorIncremento, version, creadaEn, ...resto } = p;
-  return { ...copia(resto), precioPublico: R.precioPublico(p), disponible: R.disponible(p) };
+  // nuevo: ingresada hace menos de cuatro meses calendario (se calcula en cada consulta, no se guarda).
+  return { ...copia(resto), precioPublico: R.precioPublico(p), disponible: R.disponible(p), nuevo: R.esNuevo(p.fechaIngreso) };
 }
+/** Grupos de calidad que significan «encapsuladas / graduadas» (filtro de la fase 6B). */
+const GRADUABLES = new Set([...CALIDADES_FILTRO.monedas, ...CALIDADES_FILTRO.billetes].filter(g => g.graduada).map(g => g.id));
+const pideGraduada = (f) => !!f.graduada || (f.calidad ?? []).some(c => GRADUABLES.has(c));
 
 /* ------------------------------------------------------------------ */
 /* Búsqueda pública con facetas                                        */
@@ -73,9 +80,13 @@ const CRITERIOS = {
   continente: (p, f) => !f.continente?.length || f.continente.includes(R.infoPais(p.pais).continente),
   pais:       (p, f) => !f.pais?.length || f.pais.includes(R.normalizar(p.pais)),
   material:   (p, f) => !f.material?.length || f.material.includes(R.grupoMaterial(p.tipo, p.material)),
-  calidad:    (p, f) => !f.calidad?.length || f.calidad.includes(R.grupoCalidad(p.calidad)),
+  calidad:    (p, f) => { const g = (f.calidad ?? []).filter(c => !GRADUABLES.has(c)); return !g.length || g.includes(R.grupoCalidad(p.calidad)); },
   emision:    (p, f) => !f.emision?.length || f.emision.includes(p.tipoEmision),
-  graduada:   (p, f) => !f.graduada || (p.graduador && p.graduador !== 'Sin graduar'),
+  // Fase 6B: emisor (billetes) y tipo de medalla. Los datos de ejemplo no traen
+  // estos atributos, así que en la demostración estos filtros no devuelven piezas.
+  emisor:     (p, f) => !f.emisor?.length || f.emisor.includes(p.tipoEmisor),
+  tipoMedalla:(p, f) => !f.tipoMedalla?.length || f.tipoMedalla.includes(p.tipoMedalla),
+  graduada:   (p, f) => !pideGraduada(f) || (p.graduador && p.graduador !== 'Sin graduar'),
   anio:       (p, f) => {
     const vacio = (v) => v === '' || v == null;
     if (vacio(f.anioDesde) && vacio(f.anioHasta)) return true;
@@ -93,16 +104,23 @@ const ORDENES = {
   anioDesc:   (a, b) => (R.anioPrincipal(b.anio) ?? -9999) - (R.anioPrincipal(a.anio) ?? -9999),
   visitas:    (a, b) => (b.publicacion?.visitas ?? 0) - (a.publicacion?.visitas ?? 0),
 };
+// Fase 6B: primero las piezas nuevas (fecha de ingreso < 4 meses), después el resto; dentro de cada grupo, las más recientes.
+ORDENES.novedades = (a, b) => (R.esNuevo(b.fechaIngreso) - R.esNuevo(a.fechaIngreso)) || ORDENES.recientes(a, b);
 
 /** Valor(es) de faceta de una pieza por grupo, para contar opciones. */
 const VALOR_FACETA = {
   precio: (p) => RANGOS_PRECIO.filter(r => { const v = R.precioPublico(p).final; return v >= r.min && v <= r.max; }).map(r => r.id),
   periodo: (p) => [p.periodo], continente: (p) => [R.infoPais(p.pais).continente], pais: (p) => [R.normalizar(p.pais)],
-  material: (p) => [R.grupoMaterial(p.tipo, p.material)], calidad: (p) => [R.grupoCalidad(p.calidad)], emision: (p) => [p.tipoEmision],
+  material: (p) => [R.grupoMaterial(p.tipo, p.material)], emision: (p) => [p.tipoEmision],
+  calidad: (p) => [R.grupoCalidad(p.calidad), ...(p.graduador && p.graduador !== 'Sin graduar' ? [...GRADUABLES] : [])],
   zona: (p) => [ZONA(p)],
 };
 
-/** GET /api/piezas?zona=&q=&precio=&periodo=&...&orden=&pagina= */
+/**
+ * GET /api/piezas?zona=&q=&precio=&periodo=&...&orden=&pagina=
+ * Con `porPagina` devuelve solo esa página (ordenada ANTES de recortar); sin
+ * él, todas (lo usa la administración de la página de inicio).
+ */
 export async function listarPiezasPublicas(filtros = {}) {
   await espera(60);
   const d = await db();
@@ -115,7 +133,11 @@ export async function listarPiezasPublicas(filtros = {}) {
     for (const p of publicas) if (pasa(p, grupo)) for (const v of fn(p)) if (v) conteo[v] = (conteo[v] ?? 0) + 1;
     facetas[grupo] = conteo;
   }
-  return { total: items.length, items: items.map(vistaPublica), facetas, totalPublicadas: publicas.length };
+  const porPagina = Number(filtros.porPagina) > 0 ? Number(filtros.porPagina) : null;
+  const totalPaginas = porPagina ? Math.max(1, Math.ceil(items.length / porPagina)) : 1;
+  const pagina = porPagina ? Math.min(Math.max(1, Number(filtros.pagina) || 1), totalPaginas) : 1;
+  const visibles = porPagina ? items.slice((pagina - 1) * porPagina, pagina * porPagina) : items;
+  return { total: items.length, items: visibles.map(vistaPublica), facetas, totalPublicadas: publicas.length, pagina, porPagina: porPagina ?? items.length, totalPaginas };
 }
 
 /** GET /api/piezas/:id  (suma una visita a la publicación) */
@@ -290,7 +312,8 @@ export async function crearPieza(ficha) {
   if (!datos.periodo) datos.periodo = R.periodoDesdeAnio(datos.anio) ?? '';
   const v = R.validarFicha(datos);
   if (!v.valido) throw new ErrorApi(422, 'Hay campos por corregir.', v.errores);
-  const codigo = R.generarCodigo(datos.tipo, datos, d.piezas.map(p => p.codigo));
+  // Los códigos de la papelera y de fichas eliminadas definitivamente tampoco se reutilizan.
+  const codigo = R.generarCodigo(datos.tipo, datos, [...d.piezas, ...d.papelera].map(p => p.codigo).concat(d.codigosRetirados));
   const p = { ...datos, id: codigo.toLowerCase(), codigo, estado: 'BORRADOR', fotos: datos.fotos ?? [], ilustracion: !(datos.fotos?.length),
     creadaEn: ahora(), actualizadaEn: ahora(), creadaPor: u.id, version: 1,
     historialPrecios: [{ fecha: ahora(), usuario: u.nombre, anterior: null, nuevo: Number(datos.precio) }],
@@ -344,10 +367,110 @@ export async function pausarPublicacion(id) {
   p.publicacion = { ...p.publicacion, activo: false, fechaPausa: ahora(), usuarioPausa: u.nombre };
   p.actualizadaEn = ahora(); guardar(); return copia(p);
 }
-/** DELETE /api/admin/piezas/:id — en producción: borrado lógico */
-export async function eliminarPieza(id) {
+/* ------------------------------ Papelera ------------------------------ */
+const M_PAPELERA = {
+  noExiste: 'La pieza no existe.',
+  version: 'Otra persona modificó esta ficha. Recarga la página.',
+  noEnPapelera: 'La ficha no está en la papelera.',
+  soloPapelera: 'Solo se pueden eliminar definitivamente las fichas que están en la papelera.',
+};
+const exigirVersion = (p, version) => {
+  if (!Number.isInteger(version) || version < 1) throw new ErrorApi(422, 'Hay campos por corregir.', { version: 'Indica la versión de la ficha.' });
+  if (p.version !== version) throw new ErrorApi(409, M_PAPELERA.version);
+};
+
+/**
+ * DELETE /api/admin/piezas/:id — envía la ficha a la papelera (borrado
+ * lógico): conserva código, fotos, precio e historial y pausa su
+ * publicación. Repetirlo no cambia nada. `version` (opcional) → 409 si cambió.
+ */
+export async function eliminarPieza(id, version) {
+  const d = await db(); const u = exigirRol(d, 'ENCARGADO');
+  const i = d.piezas.findIndex(p => p.id === id);
+  if (i < 0) { if (d.papelera.some(p => p.id === id)) return; throw new ErrorApi(404, M_PAPELERA.noExiste); }
+  const p = d.piezas[i];
+  if (version !== undefined && p.version !== version) throw new ErrorApi(409, M_PAPELERA.version);
+  if (p.publicacion?.activo) p.publicacion = { ...p.publicacion, activo: false, fechaPausa: ahora(), usuarioPausa: u.nombre };
+  if (p.estado === 'PUBLICADA') p.estado = 'APROBADA_PRIVADA';
+  Object.assign(p, { eliminadaEn: ahora(), eliminadaPor: u.nombre, actualizadaEn: ahora(), version: p.version + 1 });
+  d.piezas.splice(i, 1); d.papelera.push(p); guardar();
+}
+
+/** Ficha de la papelera con la forma del backend (ver adaptadores.filaPapelera). */
+function filaPapeleraSimulada(p) {
+  const foto = p.fotos?.[0];
+  return {
+    id: p.id, tipo: p.tipo, codigoInventario: p.codigo ?? null, nombre: p.nombre ?? '', denominacion: p.denominacion ?? '',
+    anioInicio: p.anio ?? null, paises: p.pais ? [{ nombre: p.pais }] : [],
+    estado: p.estado === 'BORRADOR' ? 'BORRADOR' : 'APROBADO', publicado: false,
+    tienePublicacion: Boolean(p.publicacion?.fechaPublicacion), precio: p.precio ?? null, version: p.version,
+    cantidadTotal: String(p.cantidad ?? 0), existencias: p.ubicacion ? [{ codigo: p.ubicacion, cantidad: p.cantidad ?? 0 }] : [],
+    eliminadoEn: p.eliminadaEn, eliminadoPor: p.eliminadaPor ?? null,
+    fotoPrincipal: foto ? { url: typeof foto === 'string' ? foto : foto.url ?? null } : null,
+  };
+}
+
+/** GET /api/admin/papelera?q=&tipo=&estado=&pagina=&porPagina= — las eliminadas más recientemente primero. */
+export async function listarPapelera({ q = '', tipo = '', estado = '', pagina = 1, porPagina = 25 } = {}) {
+  await espera(40);
   const d = await db(); exigirRol(d, 'ENCARGADO');
-  d.piezas = d.piezas.filter(p => p.id !== id); guardar();
+  const k = R.normalizar(q);
+  const todas = d.papelera
+    .filter(p => (!tipo || p.tipo === tipo) && (!estado || (estado === 'BORRADOR') === (p.estado === 'BORRADOR'))
+      && (!k || R.normalizar([p.codigo, p.denominacion, p.nombre].join(' ')).includes(k)))
+    .sort((a, b) => b.eliminadaEn.localeCompare(a.eliminadaEn) || a.id.localeCompare(b.id));
+  const tam = Math.min(Math.max(Number(porPagina) || 25, 1), 100);
+  const pag = Math.max(Number(pagina) || 1, 1);
+  return { elementos: todas.slice((pag - 1) * tam, pag * tam).map(filaPapeleraSimulada), total: todas.length, pagina: pag, porPagina: tam,
+    totalPaginas: Math.ceil(todas.length / tam) };
+}
+
+/** POST /api/admin/papelera/:id/restaurar { version } — misma ficha y código; la publicación sigue pausada. */
+export async function restaurarPieza(id, version) {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  const i = d.papelera.findIndex(p => p.id === id);
+  if (i < 0) throw new ErrorApi(d.piezas.some(p => p.id === id) ? 409 : 404, d.piezas.some(p => p.id === id) ? M_PAPELERA.noEnPapelera : M_PAPELERA.noExiste);
+  const p = d.papelera[i];
+  exigirVersion(p, version);
+  delete p.eliminadaEn; delete p.eliminadaPor;
+  Object.assign(p, { actualizadaEn: ahora(), version: p.version + 1 });
+  d.papelera.splice(i, 1); d.piezas.push(p); guardar();
+  return copia(p);
+}
+
+/**
+ * DELETE /api/admin/papelera/:id { version } — solo fichas de la papelera.
+ * Como en el backend, se rechaza si tiene solicitudes de clientes o una
+ * diapositiva del inicio que la usa; el código no se vuelve a asignar.
+ */
+export async function eliminarDefinitivamente(id, version) {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  const i = d.papelera.findIndex(p => p.id === id);
+  if (i < 0) throw new ErrorApi(d.piezas.some(p => p.id === id) ? 409 : 404, d.piezas.some(p => p.id === id) ? M_PAPELERA.soloPapelera : M_PAPELERA.noExiste);
+  const p = d.papelera[i];
+  exigirVersion(p, version);
+  const motivos = [];
+  const sol = d.solicitudes.filter(s => s.piezaId === id).length;
+  if (sol) motivos.push(`${sol} solicitud(es) de clientes`);
+  if (d.diapositivas.some(x => x.recurso?.piezaId === id || (x.botones ?? []).some(b => b.destino?.piezaId === id))) motivos.push('una diapositiva de la página de inicio');
+  if (motivos.length) throw new ErrorApi(409, `No se puede eliminar definitivamente porque tiene ${motivos.join(', ')}. Esos registros se conservan; la ficha sigue en la papelera.`);
+  for (const u of d.usuarios) {
+    if (u.favoritos) u.favoritos = u.favoritos.filter(x => x !== id);
+    if (u.vistos) u.vistos = u.vistos.filter(x => x !== id);
+  }
+  d.papelera.splice(i, 1); d.codigosRetirados.push(p.codigo); guardar();
+  return { resultado: 'eliminada', id, limpieza: 'completa', archivosEliminados: p.fotos?.length ?? 0 };
+}
+
+/** En la demostración no hay Storage: nunca queda limpieza pendiente. */
+const LIMPIEZA_VACIA = Object.freeze({ disponible: true, archivos: 0, anotaciones: 0, fichas: 0, conError: 0, desde: null });
+export async function resumenLimpieza() {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  return { ...LIMPIEZA_VACIA };
+}
+export async function reintentarLimpieza() {
+  const d = await db(); exigirRol(d, 'ENCARGADO');
+  return { ...LIMPIEZA_VACIA, procesadas: 0, completadas: 0, pendientes: 0, archivosEliminados: 0 };
 }
 
 /**
