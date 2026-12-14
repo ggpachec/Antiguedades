@@ -204,8 +204,9 @@ recuperación de contraseña (se indica en el formulario).
   `CAMPOS_SIN_ESQUEMA`): `estadoLote` (estado del set), `automatico`,
   `factorIncremento` y `metalReferencia` en la interfaz (precio automático por
   oro/plata, fuera de alcance), visitas y promociones.
-- La eliminación de fichas no se ofrece en la interfaz real (sí existe en la
-  API del frontend para una fase posterior).
+- **Eliminar** está disponible en cada fila del inventario y envía la ficha
+  a la papelera con confirmación y control de versión. La eliminación
+  definitiva se realiza únicamente desde la papelera (ver abajo).
 
 ### Publicaciones (`#admin-publicaciones`)
 
@@ -370,6 +371,16 @@ Sin dependencias ni red: `node --test` con `fetch` falsos. 93 pruebas en
   reintento de la limpieza; identificador codificado.
 
 Las del backend: `cd ~/Desktop/Antiguedades-backend && npm test`.
+
+### Verificación de la papelera
+
+Pruebas superadas: **93 del frontend**, **492 del backend** y **16 de
+integración con PostgreSQL 17.12 local**. Los scripts `001`, `002` y `003`
+se ejecutaron correctamente en una instancia temporal; Storage se probó
+con un doble en memoria.
+
+`003_papelera.sql` está verificado y pendiente de aplicación en Supabase.
+El procedimiento SQL se documenta en el README del backend.
 
 ---
 
