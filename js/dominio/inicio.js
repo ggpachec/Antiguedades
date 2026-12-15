@@ -36,7 +36,7 @@ export const DESTINOS = [
   ['monedas', 'Monedas'],
   ['billetes', 'Billetes'],
   ['medallas', 'Medallas'],
-  ['sala', 'Sala virtual (museo)'],
+  ['sala', 'Exhibición virtual'],
   ['pieza', 'Ficha de una pieza'],
 ];
 const DESTINOS_SIMPLES = new Set(DESTINOS.map(([k]) => k).filter(k => k !== 'pieza'));
@@ -130,12 +130,12 @@ export function validarDiapositiva(d) {
 const BANNER_ORIGINAL = {
   intro: 'Patrimonio que se descubre',
   titulo: 'Cada pieza,\nuna historia.',
-  mensaje: 'Monedas, billetes y medallas que conectan épocas. Explora la colección, gira cada pieza y recorre nuestra sala virtual.',
+  mensaje: 'Monedas, billetes y medallas que conectan épocas. Explora la colección, gira cada pieza y aprende su historia en nuestra exhibición virtual.',
   recurso: { tipo: 'pieza', piezaId: 'mo-chl-1751-001' },
   animacion: 'giro',
   botones: [
     { texto: 'Explorar catálogo', destino: { tipo: 'catalogo' } },
-    { texto: 'Entrar a la sala virtual', destino: { tipo: 'sala' } },
+    { texto: 'Entrar a la exhibición', destino: { tipo: 'sala' } },
   ],
 };
 

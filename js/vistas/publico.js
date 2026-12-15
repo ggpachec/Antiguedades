@@ -1,5 +1,6 @@
 /**
- * Vistas públicas: inicio, catálogo con filtros, ficha de pieza y sala virtual.
+ * Vistas públicas: inicio, catálogo con filtros y ficha de pieza.
+ * La exhibición virtual educativa está en vistas/exhibicion.js.
  * Cada vista es una función async (contenedor, ctx, parametro) → limpieza opcional.
  *
  * Fase 6B: el inicio, el catálogo y la ficha funcionan en ambos modos. En el
@@ -41,7 +42,7 @@ export async function vistaInicio(c, ctx) {
     <div class="seccion-cab"><div><p class="eyebrow">Nuevos ingresos</p><h2>Una colección por descubrir</h2></div><a class="btn btn-sec" href="#catalogo">Ver todas las piezas</a></div>
     <div class="rejilla" id="recientes">${items.slice(0, 3).map(p => tarjetaPieza(p, ctx.opTarjeta(p))).join('')}
       ${REAL && !items.length ? '<div class="vacio" style="grid-column:span 3"><p class="tenue">Todavía no hay piezas publicadas.</p></div>' : ''}
-      <div class="invitacion"><div><p class="eyebrow" style="color:var(--oro)">Sala virtual</p><h3>Otra forma de explorar.</h3><p>Recorre la sala por puntos, elige una vitrina y gira la pieza con el mouse.</p></div><a class="btn btn-oro" href="#sala">Entrar a la sala</a></div>
+      <div class="invitacion"><div><p class="eyebrow" style="color:var(--oro)">Exhibición virtual</p><h3>Aprende con la historia.</h3><p>Recorre la sala, elige a un personaje de cada época y escucha la historia de sus piezas, en español o inglés.</p></div><a class="btn btn-oro" href="#sala">Entrar a la exhibición</a></div>
     </div>
   </section>
   <section class="seccion envoltura" style="padding-top:0">
@@ -109,7 +110,7 @@ export async function vistaCatalogo(c, ctx, zonaRuta) {
         <div class="chips" id="chips"></div>
         <div class="rejilla" id="resultados" aria-busy="true"></div>
         <div id="paginas"></div>
-        <div class="fila-botones" style="margin-top:22px"><a class="btn btn-sec" href="#sala${filtros.zona ? '-' + filtros.zona : ''}">Explorar en la sala virtual</a></div>
+        <div class="fila-botones" style="margin-top:22px"><a class="btn btn-sec" href="#sala${filtros.zona ? '-' + filtros.zona : ''}">Aprende su historia en la exhibición virtual</a></div>
       </section>
     </div></div>`;
 
@@ -300,7 +301,7 @@ export async function vistaFicha(c, ctx, id) {
         <div class="fila-botones" style="margin:16px 0">
           ${p.disponible ? '<button class="btn btn-pri" id="info">Solicitar información</button>' : '<button class="btn btn-pri" id="avisar">Avísame cuando esté disponible</button>'}
           <button class="btn btn-sec" id="fav" aria-pressed="${fav}"><span style="color:${fav ? '#b5483a' : '#b9b2a3'};display:inline-grid">${corazon}</span>${fav ? 'Guardada' : 'Guardar'}</button>
-          <a class="btn btn-sec" href="#sala-${esc(tipo.zona)}">Ver en la sala</a>
+          <a class="btn btn-sec" href="#sala-${esc(tipo.zona)}">Exhibición de ${esc(tipo.plural.toLowerCase())}</a>
         </div>
         <p class="tenue" style="font-size:13px">Compras directas con el local: ${CONTACTO}. Sin pagos en línea en esta versión.</p>
         <dl>${atributosPublicos(p)}</dl>

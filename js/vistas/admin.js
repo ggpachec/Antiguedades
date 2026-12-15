@@ -11,7 +11,7 @@ import { leerXlsx } from '../importacion/lector-xlsx.js';
 import { mapearHojas } from '../importacion/mapeo-inventario.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
 
-export const MENU_ADMIN = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-importar', 'Cargar desde Excel'], ['admin-publicaciones', 'Publicaciones'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-inicio', 'Página de inicio']];
+export const MENU_ADMIN = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-importar', 'Cargar desde Excel'], ['admin-publicaciones', 'Publicaciones'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-inicio', 'Página de inicio'], ['admin-exhibicion', 'Exhibición virtual']];
 let prellenado = null; // ficha que viene de la importación para completarla en el formulario
 
 const opcionesTipo = (sel) => Object.values(TIPOS).filter(t => !t.soloReal).map(t => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${t.nombre}</option>`).join('');

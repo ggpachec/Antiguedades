@@ -123,9 +123,28 @@ function htmlVitrina(slot, pieza, i) {
 }
 
 /**
+ * Pedestal con una figura de pie (personaje guía de la exhibición educativa).
+ * `item`: { id, img, etiqueta, detalle, alt }. La placa del pedestal muestra la etiqueta y el detalle.
+ */
+export function htmlFigura(slot, item, i) {
+  const ped = { w: 250, h: 110, d: 150 }, fig = { w: 230, h: 440 };
+  const yPed = SALA.piso - ped.h / 2, yFig = SALA.piso - ped.h - fig.h / 2;
+  const placa = `<div class="placa placa-figura"><strong>${esc(item.etiqueta)}</strong><span>${esc(item.detalle)}</span></div>`;
+  return `<div class="vitrina figura" data-x="${slot.x}" data-z="${slot.z}" style="transform:translate3d(${slot.x}px,0,${slot.z}px) rotateY(${slot.rot}deg);--retraso:${i * 90}ms">
+    <div class="nodo" style="transform:translateY(${yPed}px)">${caja(ped.w, ped.h, ped.d, 'mueble pedestal', { frente: placa })}</div>
+    <div class="nodo" style="transform:translateY(${yFig}px) translateZ(10px)">${plano(fig.w, fig.h, 'translateZ(0)', 'figura-plano',
+      `<button class="figura-btn" data-pieza="${esc(item.id)}" aria-label="${esc(item.alt)}"><img src="${esc(item.img)}" alt="" draggable="false"></button>`)}</div>
+    <div class="nodo" style="transform:translateY(${SALA.piso - ped.h - 2}px) translateZ(10px)">${plano(220, 60, 'rotateX(90deg)', 'figura-luz')}</div>
+  </div>`;
+}
+
+/**
  * Monta la sala.
  * @param {HTMLElement} contenedor
- * @param {{ cargarZona:(zona)=>Promise<Array>, onSeleccionar:(pieza)=>void, onPunto?:(id)=>void, inicio?:string }} op
+ * @param {{ cargarZona:(zona)=>Promise<Array>, onSeleccionar:(item)=>void, onPunto?:(id)=>void, inicio?:string,
+ *           renderObjeto?:(slot, item, i)=>string, distribuir?:boolean }} op
+ *   renderObjeto: cómo dibujar cada elemento (por defecto, vitrina de pieza del catálogo).
+ *   distribuir: si una pared tiene menos elementos que posiciones, se centran y no se dibujan vitrinas vacías.
  */
 export function crearSala(contenedor, op) {
   // Dos capas con la misma cámara: la sala es una caja convexa (nunca tapa a las vitrinas),
@@ -189,11 +208,21 @@ export function crearSala(contenedor, op) {
     op.onPunto?.(id);
   }
 
+  const dibujar = op.renderObjeto ?? htmlVitrina;
+  /** Posiciones centradas para n elementos, con el mismo espaciado que las posiciones de la pared. */
+  function posiciones(pared, n) {
+    const v = pared.vitrinas;
+    if (!op.distribuir || n >= v.length || n === 0) return v;
+    const cx = v.reduce((s, p) => s + p.x, 0) / v.length, cz = v.reduce((s, p) => s + p.z, 0) / v.length;
+    const dx = v[1].x - v[0].x, dz = v[1].z - v[0].z;
+    return Array.from({ length: n }, (_, k) => ({ ...v[0], x: cx + (k - (n - 1) / 2) * dx, z: cz + (k - (n - 1) / 2) * dz }));
+  }
   function renderVitrinas() {
     let html = '', i = 0;
     for (const [zona, pared] of Object.entries(PAREDES)) {
       const piezas = datos[zona].slice(pagina[zona] * POR_PAGINA, pagina[zona] * POR_PAGINA + POR_PAGINA);
-      pared.vitrinas.forEach((slot, k) => { html += htmlVitrina(slot, piezas[k], i++); });
+      const slots = posiciones(pared, piezas.length);
+      slots.forEach((slot, k) => { if (piezas[k] || !op.distribuir) html += dibujar(slot, piezas[k], i++); });
     }
     capaVitrinas.innerHTML = html;
   }

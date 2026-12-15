@@ -14,6 +14,7 @@
 import * as simulada from './api-simulada.js';
 import * as real from './api-http.js';
 import { MODO, esModoReal } from '../config/entorno.js';
+import * as exhibicion from './exhibicion-local.js';
 
 export { MODO, esModoReal };
 export { ErrorPendiente, EVENTO_SESION_EXPIRADA } from './api-http.js';
@@ -72,7 +73,22 @@ export const actualizarDiapositiva = (...a) => impl.actualizarDiapositiva(...a);
 export const cambiarEstadoDiapositiva = (...a) => impl.cambiarEstadoDiapositiva(...a);
 export const eliminarDiapositiva = (...a) => impl.eliminarDiapositiva(...a);
 export const ordenarDiapositivas = (...a) => impl.ordenarDiapositivas(...a);
-export const restablecerDatos = (...a) => impl.restablecerDatos(...a);
+// «Restablecer datos» también devuelve la exhibición a su contenido de ejemplo.
+export const restablecerDatos = async (...a) => { await exhibicion.restablecerExhibicion(); return impl.restablecerDatos(...a); };
+// Exhibición virtual educativa: por ahora vive en este navegador en AMBOS modos
+// (servicios/exhibicion-local.js). Al conectar su backend, apuntar estas
+// funciones a api-http.js (mismas firmas; ver docs/EXHIBICION.md).
+export const obtenerExhibicion = (...a) => exhibicion.obtenerExhibicion(...a);
+export const obtenerEpocaExhibicion = (...a) => exhibicion.obtenerEpocaExhibicion(...a);
+export const listarEpocasExhibicion = (...a) => exhibicion.listarEpocasExhibicion(...a);
+export const actualizarEpocaExhibicion = (...a) => exhibicion.actualizarEpocaExhibicion(...a);
+export const listarPiezasEducativas = (...a) => exhibicion.listarPiezasEducativas(...a);
+export const obtenerPiezaEducativa = (...a) => exhibicion.obtenerPiezaEducativa(...a);
+export const crearPiezaEducativa = (...a) => exhibicion.crearPiezaEducativa(...a);
+export const actualizarPiezaEducativa = (...a) => exhibicion.actualizarPiezaEducativa(...a);
+export const cambiarEstadoPiezaEducativa = (...a) => exhibicion.cambiarEstadoPiezaEducativa(...a);
+export const moverPiezaEducativa = (...a) => exhibicion.moverPiezaEducativa(...a);
+export const eliminarPiezaEducativa = (...a) => exhibicion.eliminarPiezaEducativa(...a);
 // Solo modo real (fase 6B)
 export const catalogosAdmin = soloReal('catalogosAdmin');
 export const listarInventarioPagina = soloReal('listarInventarioPagina');

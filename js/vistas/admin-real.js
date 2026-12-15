@@ -26,7 +26,7 @@ import { crearSeleccion, pausarEnLote } from '../admin/seleccion.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
 
 export const MENU_ADMIN_REAL = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-publicaciones', 'Publicaciones'],
-  ['admin-inicio', 'Página de inicio'], ['admin-importar', 'Cargar desde Excel'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes']];
+  ['admin-inicio', 'Página de inicio'], ['admin-importar', 'Cargar desde Excel'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-exhibicion', 'Exhibición virtual']];
 
 const POR_PAGINA = 25;
 const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };

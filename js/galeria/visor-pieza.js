@@ -33,7 +33,10 @@ function cargarAspecto(src) {
  * @param {{ autoGiro?: boolean, compacto?: boolean }} op
  */
 export async function crearVisor(contenedor, pieza, op = {}) {
-  const forma = formaDe(pieza);
+  const forma = op.forma ?? formaDe(pieza);
+  // Textos de los controles (la exhibición los pasa en inglés cuando corresponde)
+  const tx = { anverso: 'Anverso', reverso: 'Reverso', ayuda: 'Arrastra para girar · rueda o +/− para acercar', ilustrativa: 'imagen ilustrativa',
+    escena: 'Pieza en 3D. Arrastra o usa las flechas para girarla.', alejar: 'Alejar', acercar: 'Acercar', restablecer: 'Restablecer vista', ...(op.textos ?? {}) };
   const frente = imagenCara(pieza, 'anverso'), dorso = imagenCara(pieza, 'reverso');
   const [c1, c2, c3] = colorMetal(pieza);
 
@@ -48,7 +51,7 @@ export async function crearVisor(contenedor, pieza, op = {}) {
 
   contenedor.classList.add('visor3d');
   contenedor.innerHTML = `
-    <div class="visor-escena" tabindex="0" role="img" aria-label="Pieza en 3D. Arrastra o usa las flechas para girarla.">
+    <div class="visor-escena" tabindex="0" role="img" aria-label="${esc(tx.escena)}">
       <div class="visor-objeto forma-${forma}" style="--w:${W}px;--h:${H}px;--t:${T}px;--r:${radio};--c1:${c1};--c2:${c2};--c3:${c3}">
         ${capasCanto(forma, T)}
         <div class="cara cara-frente"><img src="${esc(frente)}" alt="" draggable="false"><span class="brillo"></span></div>
@@ -57,13 +60,13 @@ export async function crearVisor(contenedor, pieza, op = {}) {
       <div class="visor-sombra"></div>
     </div>
     <div class="visor-controles">
-      <button class="btn btn-sec btn-sm" data-cara="anverso">Anverso</button>
-      <button class="btn btn-sec btn-sm" data-cara="reverso">Reverso</button>
-      <button class="btn-icono" data-zoom="-1" aria-label="Alejar">−</button>
-      <button class="btn-icono" data-zoom="1" aria-label="Acercar">+</button>
-      <button class="btn-icono" data-reset aria-label="Restablecer vista">↺</button>
+      <button class="btn btn-sec btn-sm" data-cara="anverso">${esc(tx.anverso)}</button>
+      <button class="btn btn-sec btn-sm" data-cara="reverso">${esc(tx.reverso)}</button>
+      <button class="btn-icono" data-zoom="-1" aria-label="${esc(tx.alejar)}">−</button>
+      <button class="btn-icono" data-zoom="1" aria-label="${esc(tx.acercar)}">+</button>
+      <button class="btn-icono" data-reset aria-label="${esc(tx.restablecer)}">↺</button>
     </div>
-    <p class="visor-ayuda">Arrastra para girar · rueda o +/− para acercar${pieza.ilustracion ? ' · imagen ilustrativa' : ''}</p>`;
+    <p class="visor-ayuda">${esc(tx.ayuda)}${pieza.ilustracion ? ' · ' + esc(tx.ilustrativa) : ''}</p>`;
 
   const escena = contenedor.querySelector('.visor-escena');
   const obj = contenedor.querySelector('.visor-objeto');

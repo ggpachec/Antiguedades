@@ -1,6 +1,6 @@
 /**
  * Punto de entrada: armazón de la página, enrutador por hash y contexto compartido.
- * Rutas: #inicio #catalogo #monedas #billetes #medallas #pieza-<id> #sala #sala-<zona>
+ * Rutas: #inicio #catalogo #monedas #billetes #medallas #pieza-<id> #sala #sala-<zona> #epoca-<id>
  *        #ingresar #registro #recuperar #cuenta
  *        #admin #admin-nueva #admin-editar-<id> #admin-importar #admin-publicaciones #admin-papelera
  *        #admin-etiquetas[-<id>] #admin-solicitudes #admin-inicio[-nueva|-editar-<id>]
@@ -12,7 +12,9 @@
  */
 import * as api from './servicios/api.js';
 import { esc, $, toast, dialogo } from './ui/componentes.js';
-import { vistaInicio, vistaCatalogo, vistaFicha, vistaSala } from './vistas/publico.js';
+import { vistaInicio, vistaCatalogo, vistaFicha } from './vistas/publico.js';
+import { vistaExhibicion, vistaEpoca } from './vistas/exhibicion.js';
+import { vistaAdminExhibicion } from './vistas/admin-exhibicion.js';
 import { vistaIngresar, vistaRegistro, vistaRecuperar, vistaCuenta, dialogoSolicitud, formIngreso, enlazarIngreso } from './vistas/cuenta.js';
 import { vistaInventario, vistaFormulario, vistaImportar, vistaPublicaciones, vistaEtiquetas, vistaSolicitudes, MENU_ADMIN } from './vistas/admin.js';
 import { vistaPaginaInicio } from './vistas/admin-inicio.js';
@@ -71,7 +73,7 @@ function pedirSesion(motivo, continuar) {
 }
 
 /* ------------------------- Armazón ------------------------- */
-const NAV = [['inicio', 'Inicio'], ['catalogo', 'Catálogo'], ['monedas', 'Monedas'], ['billetes', 'Billetes'], ['medallas', 'Medallas'], ['sala', 'Sala virtual']];
+const NAV = [['inicio', 'Inicio'], ['catalogo', 'Catálogo'], ['monedas', 'Monedas'], ['billetes', 'Billetes'], ['medallas', 'Medallas'], ['sala', 'Exhibición virtual']];
 let modo = null;
 
 function armazonPublico() {
@@ -139,7 +141,7 @@ async function enrutar() {
   if (!esAdmin && modo !== 'publico') armazonPublico();
   pintarCabecera();
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', false));
-  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') ? 'sala' : h.startsWith('admin-editar') || h === 'admin-papelera' ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
+  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') || h.startsWith('epoca-') ? 'sala' : h.startsWith('admin-exhibicion') ? 'admin-exhibicion' : h.startsWith('admin-editar') || h === 'admin-papelera' ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
   activo?.setAttribute('aria-current', 'page');
 
   try { limpiar?.(); } catch {}
@@ -162,7 +164,8 @@ async function enrutar() {
     else if (h === 'catalogo') limpiar = await vistaCatalogo(c, ctx, '');
     else if (['monedas', 'billetes', 'medallas'].includes(h)) limpiar = await vistaCatalogo(c, ctx, h);
     else if ((m = h.match(/^pieza-(.+)$/))) limpiar = await vistaFicha(c, ctx, m[1]);
-    else if ((m = h.match(/^sala(?:-(\w+))?$/))) limpiar = await vistaSala(c, ctx, m[1]);
+    else if ((m = h.match(/^sala(?:-(\w+))?$/))) limpiar = await vistaExhibicion(c, ctx, m[1]);
+    else if ((m = h.match(/^epoca-(.+)$/))) limpiar = await vistaEpoca(c, ctx, m[1]);
     else if (h === 'ingresar') await vistaIngresar(c, ctx);
     else if (h === 'registro') await vistaRegistro(c, ctx);
     else if (h === 'recuperar') await vistaRecuperar(c, ctx);
@@ -177,6 +180,7 @@ async function enrutar() {
     else if ((m = h.match(/^admin-etiquetas(?:-(.+))?$/))) await vistaEtiquetas(c, ctx, m[1]);
     else if (h === 'admin-solicitudes') await vistaSolicitudes(c, ctx);
     else if ((m = h.match(/^admin-inicio(?:-(nueva)|-editar-(.+))?$/))) limpiar = await vistaPaginaInicio(c, ctx, { nueva: !!m[1], id: m[2] ?? null });
+    else if ((m = h.match(/^admin-exhibicion(?:-(nueva)|-editar-(.+)|-(epocas)|-epoca-(.+))?$/))) limpiar = await vistaAdminExhibicion(c, ctx, { nueva: !!m[1], piezaId: m[2] ?? null, epocas: !!m[3], epocaId: m[4] ?? null });
     else c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>Página no encontrada</h2><a class="btn btn-pri" href="#inicio">Ir al inicio</a></div></div>`;
   } catch (err) {
     // Sin datos internos en la consola: solo el tipo de error.
@@ -195,7 +199,8 @@ async function enrutar() {
  */
 async function rutaReal(c, h) {
   let m;
-  if (h.startsWith('sala')) { vistaPendiente(c, 'sala', { volver: '#catalogo' }); return true; }
+  // La exhibición virtual (#sala, #epoca-*, #admin-exhibicion*) aún no usa el backend:
+  // sus datos viven en este navegador (servicios/exhibicion-local.js), también en modo real.
   if (h === 'registro' || h === 'recuperar') { vistaPendiente(c, h, { volver: '#ingresar', demo: false }); return true; }
   if (h === 'cuenta') {
     if (ctx.usuario?.rol === 'ENCARGADO') { location.hash = 'admin'; return true; }

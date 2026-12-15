@@ -127,7 +127,7 @@ async function vistaEditor(c, ctx, id) {
   const opcionesDestino = (sel) => INI.DESTINOS.map(([k, t]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(t)}</option>`).join('');
   const filaBoton = (i) => {
     const b = s.botones[i], on = !!b;
-    const sugerido = [['Explorar catálogo', 'catalogo'], ['Entrar a la sala virtual', 'sala']][i];
+    const sugerido = [['Explorar catálogo', 'catalogo'], ['Entrar a la exhibición', 'sala']][i];
     const dest = b?.destino?.tipo ?? sugerido[1];
     return `<fieldset class="fila-boton" data-fila="${i}">
       <legend><label class="interruptor"><input type="checkbox" name="b${i}-mostrar" ${on ? 'checked' : ''}> Mostrar botón ${i + 1}</label> <span class="tenue" style="font-size:12.5px">${i === 0 ? 'estilo dorado' : 'estilo verde'}</span></legend>
