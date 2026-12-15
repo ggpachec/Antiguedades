@@ -101,7 +101,9 @@ index.html ─ js/app.js                 enrutador por hash, cabecera, sesión, 
   js/admin/campos-reales.js            campos del formulario por tipo, según el esquema
   js/vistas/papelera.js                papelera (ambos modos) y diálogo «Enviar a la papelera» del inventario
   js/admin/seleccion.js                selección múltiple, pausa en lote, acciones en lote con detención, reunir páginas
-  js/admin/sugerencias.js              preparación para Gemini (fusión de sugerencias; sin llamadas)
+  js/admin/sugerencias.js              fusión de sugerencias (catálogos activos, campos permitidos)
+  js/admin/catalogacion-ia.js          catalogación asistida (7C): estados, decisiones, indicadores (lógica pura)
+  js/admin/flujo-ia.js                 catalogación asistida (7C): borrador único, guardado coordinado, reapertura
   css/integracion.css                  estilos nuevos de esta fase (base.css y sala.css no cambian)
 pruebas/*.test.mjs                     pruebas automáticas (node:test)
 ```
@@ -162,7 +164,8 @@ recuperación de contraseña (se indica en el formulario).
 | Registro de clientes, recuperación, cuenta, favoritos, solicitudes, «Avísame» | Pendiente | Avisos «pendiente», sin peticiones. |
 | Diapositivas del inicio (administración), etiquetas, importación de Excel, solicitudes (administración) | Pendiente | Pantalla «pendiente» con enlace a la demostración. |
 | Sala virtual | Pendiente en modo real | Sin cambios; en modo real muestra «pendiente» (el backend no tiene galería). En la demostración funciona igual que antes. |
-| Gemini, promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
+| Catalogación asistida con IA (formulario individual) | **Conectado** | Fase 7C: `/api/admin/catalogacion-ia/estado`, `/api/admin/piezas/:id/sugerencias-ia` (análisis, listado, detalle, decisiones). Gemini se usa solo desde el backend. |
+| Carga masiva con IA, promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
 
 ### Formulario real (`#admin-nueva`, `#admin-editar-<id>`)
 
@@ -305,16 +308,60 @@ botones se bloquean (sin solicitudes duplicadas).
   país ni denominación en los atributos; se conservan el visor y los botones
   de guardar y consultar (en modo real abren el aviso «pendiente»).
 
-### Preparación para Gemini (siguiente fase; no implementado)
+### Catalogación asistida con IA (fase 7C)
 
-El formulario real ya tiene el punto de enlace: `ctx.aplicarSugerenciasFicha`
-usa `fusionarSugerencias()` (`js/admin/sugerencias.js`), que acepta solo
-campos permitidos que aplican al tipo y ids de catálogo **existentes y
-activos**, y nunca precio, calidad, fecha de ingreso ni existencias. Los
-valores aplicados quedan marcados «Valor sugerido por IA» con **Aceptar** /
-**Descartar** (descartar restaura el valor anterior; editar el campo lo
-acepta). El botón «Sugerir atributos con IA (próximamente)» está desactivado.
-No hay sugerencias simuladas en el modo real.
+Integrada en el mismo formulario (`#admin-nueva`, `#admin-editar-<id>`), sin
+página aparte. El panel «Catalogación asistida» ocupa el lugar del antiguo
+botón «próximamente», bajo las fotos.
+
+- **Disponibilidad.** Al abrir el formulario se consulta
+  `GET /api/admin/catalogacion-ia/estado`. Si no está disponible se muestra
+  un aviso simple, no hay botón de análisis, no se crean borradores y el
+  registro manual funciona igual.
+- **Analizar con IA** (solo al pulsarlo; nunca al elegir o cambiar fotos):
+  comprueba el servicio y las fotos (1–3, JPG/PNG/WebP, máx. 8 MB), crea el
+  borrador **una sola vez** si la ficha es nueva (con lo ya escrito) y envía
+  `POST …/sugerencias-ia` multipart (`foto1`–`foto3`, `version`; `forzar`
+  solo con «Volver a analizar (consulta nueva)», que pide confirmación).
+  Repetir con las mismas fotos reutiliza el análisis sin coste. Doble clic,
+  reintentos y respuestas perdidas no duplican fichas: si no se sabe si el
+  borrador se creó, se busca entre los borradores recientes antes de crear
+  otro. Si el análisis falla, el borrador se conserva y se puede reintentar.
+- **Fotos.** Analizar no las sube: se suben con «Guardar borrador» por el
+  flujo normal de Storage. Al reabrir sin las fotos en el equipo se pueden
+  elegir archivos **solo para el análisis** (no reemplazan las guardadas).
+  Si las fotos cambian tras un análisis, el panel lo advierte.
+- **Indicadores** bajo cada campo con sugerencia, siempre con texto
+  (nunca solo color): «Sugerido», «Verificar», «IA propone», «Modificado»,
+  «Revisado», «Corregido», «Descartado», «Cambió después de revisarlo».
+  El círculo confirma (igual a la sugerencia → ACEPTADA; cambiado →
+  CORREGIDA) y se puede retirar antes de guardar; «Usar» lleva la propuesta
+  al campo **sin** confirmarla; «✕» descarta; «i» muestra origen, certeza,
+  evidencia, motivo y advertencias. Campos sin sugerencia: sin indicador.
+- **Valores.** Los SUGERIDO rellenan campos vacíos de forma visual; los
+  REVISAR solo se muestran. Calidad y precio nunca se rellenan solos.
+  Nunca se reemplaza un valor escrito sin confirmarlo; los catálogos
+  muestran nombres reales («Acero niquelado», no «22») y un valor que no
+  está en el catálogo se muestra como propuesta original sin tocar el
+  selector. El precio muestra recomendado, intervalo, base (facial, metal,
+  mercado coleccionista) y «estimación sin referencias externas». La
+  calidad advierte que es una estimación, no una certificación (UNC, BU,
+  MS y PROOF con atención especial).
+- **Guardar.** Orden: ficha (POST/PUT sin rellenos sin confirmar ni campos
+  decididos) → decisiones (`POST …/decisiones`, una sola petición con la
+  versión vigente; `sobrescribir` solo si el encargado lo autoriza) →
+  fotos → aprobar. Cada paso usa la versión que devolvió el anterior. Si un
+  paso falla se dice qué se guardó y qué falta; reintentar no duplica nada.
+  Antes de aprobar se listan las sugerencias visibles sin confirmar
+  (revisar / descartar y aprobar / aprobar sin ellas).
+- **Reabrir** un borrador carga su último análisis completado sin consultar
+  a la IA y sin rellenar campos.
+- **Salir** de un borrador creado automáticamente en esta visita: conservarlo
+  o enviarlo a la papelera (nunca se elimina de forma definitiva).
+
+La demostración (GitHub Pages) no cambia: su IA simulada sigue en
+`js/vistas/admin.js`. En modo real no hay sugerencias simuladas ni claves en
+el navegador.
 
 ---
 
@@ -338,7 +385,7 @@ No hay sugerencias simuladas en el modo real.
 cd ~/Desktop/Antiguedades && npm test
 ```
 
-Sin dependencias ni red: `node --test` con `fetch` falsos. 93 pruebas en
+Sin dependencias ni red: `node --test` con `fetch` falsos. 156 pruebas en
 `pruebas/`:
 
 - `entorno-http.test.mjs`: modo por defecto y `?modo=`, mismo nombre de host,
@@ -369,6 +416,17 @@ Sin dependencias ni red: `node --test` con `fetch` falsos. 93 pruebas en
   cuerpos con `version`; 409, 501, 502, 403 y 401 llegan como error (nunca
   éxito); eliminada con limpieza «pendiente» (éxito con aviso); resumen y
   reintento de la limpieza; identificador codificado.
+- `catalogacion-ia.test.mjs` (7C, lógica pura): qué sugerencias se muestran,
+  nombres de catálogo, material fuera del catálogo, rellenos que no viajan en
+  el PUT, valores manuales intactos, confirmar/corregir/descartar/retirar,
+  confirmaciones desactualizadas, acción colectiva sin campos sensibles,
+  cuerpo de decisiones, precio y calidad, mensajes de error, panel.
+- `flujo-ia.test.mjs` (7C, fachada falsa): borrador único con doble clic,
+  reconciliación tras una respuesta perdida, caso ambiguo, orden y versiones
+  del guardado, autorización de reemplazos, conflictos, fallos parciales y
+  reintento sin duplicados, reapertura sin consultar a la IA.
+- `catalogacion-ia-http.test.mjs` (7C, modo real): estado, multipart,
+  `forzar`, cancelación, errores, listado, detalle y decisiones.
 
 Las del backend: `cd ~/Desktop/Antiguedades-backend && npm test`.
 
@@ -451,6 +509,35 @@ el mismo nombre de host y que `CORS_ORIGINS` tenga el origen exacto.
 
 ---
 
+## Prueba real de la catalogación con IA (fase 7C)
+
+Esta prueba **consulta a Gemini (con costo) y escribe en la base real**:
+hazla tú, con la cuenta del encargado, y con una ficha de prueba que luego
+puedas enviar a la papelera. Requiere `GEMINI_API_KEY` en el `.env` del
+backend y las migraciones 003 y 004 aplicadas.
+
+1. Backend: `cd ~/Desktop/Antiguedades-backend && npm run dev`.
+2. Frontend: `cd ~/Desktop/Antiguedades && python3 -m http.server 5500 --bind 127.0.0.1`.
+3. Abre `http://127.0.0.1:5500/?modo=real#admin-nueva` e ingresa.
+4. El panel «Catalogación asistida» no dice «no disponible». Elige la foto 1
+   (anverso) y, si quieres, el reverso; escribe algo a mano (p. ej. Notas).
+5. «Analizar con IA»: la URL pasa a `#admin-editar-<id>` (borrador creado una
+   vez), aparece el progreso y luego los indicadores. Lo escrito a mano sigue.
+6. Pulsa de nuevo «Analizar con IA» con las mismas fotos: «Se reutilizó el
+   análisis anterior» (sin consulta nueva). En el inventario hay **un** solo
+   borrador.
+7. Revisa: confirma un campo con el círculo, corrige otro (cámbialo y
+   confirma), descarta uno con «✕», usa «Usar» en calidad y precio y
+   confírmalos. «Guardar borrador»: «Guardado: … decisiones de la IA».
+8. Recarga la página: el análisis anterior aparece sin una consulta nueva y
+   los campos revisados muestran «Revisado»/«Corregido». Cambia uno revisado
+   y guarda: pasa a «Cambió después de revisarlo».
+9. Sal con «Volver al inventario» y elige «Enviar a la papelera» (o
+   consérvalo). No se elimina de forma definitiva.
+
+Para comprobar el modo manual sin IA, arranca el backend sin `GEMINI_API_KEY`:
+el panel dice «no está disponible» y la ficha se registra igual.
+
 ## Limitaciones conocidas
 
 - Sin facetas (contadores por filtro) en modo real; sin visitas ni orden por
@@ -460,7 +547,10 @@ el mismo nombre de host y que `CORS_ORIGINS` tenga el origen exacto.
   misma fecha de ingreso de ejemplo, así que en la demostración todas son
   «Nuevo» durante 4 meses.
 - Diapositivas, galería de la sala, cuentas de clientes, favoritos,
-  solicitudes, Excel, Gemini y promociones: pendientes de backend.
+  solicitudes, Excel y promociones: pendientes de backend.
+- Catalogación con IA: no hay referencias externas de precio (Numista,
+  búsqueda); la cancelación del análisis no detiene la consulta ya enviada
+  al servidor (si terminó, se reutiliza al reintentar con las mismas fotos).
 - La eliminación definitiva depende de `database/003_papelera.sql` en el
   backend (no aplicado). Sin purga automática de la papelera; «Vaciar
   papelera» procesa como máximo 2000 fichas por vez y reutiliza el endpoint

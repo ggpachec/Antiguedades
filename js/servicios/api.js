@@ -99,3 +99,9 @@ export const retirarFoto = soloReal('retirarFoto');
 export const listarPublicacionesPagina = soloReal('listarPublicacionesPagina');
 export const estadoPublicacion = soloReal('estadoPublicacion');
 export const reactivarPublicacion = soloReal('reactivarPublicacion');
+// Solo modo real (fase 7C): catalogación asistida con IA. La demostración conserva su análisis simulado (sugerirAtributos).
+export const estadoCatalogacionIA = soloReal('estadoCatalogacionIA');
+export const analizarFotosIA = soloReal('analizarFotosIA');
+export const listarAnalisisIA = soloReal('listarAnalisisIA');
+export const obtenerAnalisisIA = soloReal('obtenerAnalisisIA');
+export const decidirSugerenciasIA = soloReal('decidirSugerenciasIA');

@@ -2,7 +2,8 @@
  * Administración en MODO REAL (fase 6B): inventario paginado en el servidor,
  * formulario de ficha conectado al backend (borradores, aprobación, fotos y
  * existencias por ubicación) y publicaciones con búsqueda, selección múltiple
- * y pausa en lote.
+ * y pausa en lote. Fase 7C: catalogación asistida con IA dentro del mismo
+ * formulario (js/admin/catalogacion-ia.js y js/admin/flujo-ia.js).
  *
  * Reutiliza el marcado y las clases del panel del prototipo (sin rediseño).
  * Las vistas del modo de demostración siguen en js/vistas/admin.js.
@@ -21,7 +22,8 @@ import {
 } from '../servicios/adaptadores.js';
 import { crearUltimaPeticion, unaALaVez } from '../servicios/http.js';
 import { CAMPOS_REALES, opcionesCatalogo, filtroMaterial, etiquetaCalidad, onzasPropuestas } from '../admin/campos-reales.js';
-import { fusionarSugerencias, descartarSugerencia } from '../admin/sugerencias.js';
+import * as IA from '../admin/catalogacion-ia.js';
+import { crearFlujoIA, textoGuardadoParcial } from '../admin/flujo-ia.js';
 import { crearSeleccion, pausarEnLote } from '../admin/seleccion.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
 
@@ -214,10 +216,25 @@ async function dialogoPrecios(id) {
 const ACEPTA_FOTO = ['image/jpeg', 'image/png', 'image/webp'];
 const NOMBRE_POS = { 1: 'Anverso (presentación)', 2: 'Reverso', 3: 'Detalle' };
 
+/** Pregunta con botones en el diálogo del diseño; resuelve el valor elegido o null (cerrar / Esc). */
+function preguntar(titulo, html, opciones, { ancho = 520 } = {}) {
+  return new Promise((resolver) => {
+    let elegido = null;
+    const d = dialogo(titulo, `${html}<div class="fila-botones" style="margin-top:14px">${opciones.map(([v, t, clase]) => `<button type="button" class="btn ${clase}" data-opcion="${esc(v)}">${esc(t)}</button>`).join('')}</div>`, { ancho });
+    d.addEventListener('click', (e) => { const b = e.target.closest('[data-opcion]'); if (b) { elegido = b.dataset.opcion; d.close(); } });
+    d.addEventListener('close', () => resolver(elegido));
+  });
+}
+
 /**
  * Crear o editar una ficha. Conserva id + versión en todo el flujo
- * (crear → fotos → aprobar); si algo falla a mitad, la ficha queda como
- * borrador recuperable y lo escrito no se pierde.
+ * (crear → decisiones de la IA → fotos → aprobar); si algo falla a mitad, la
+ * ficha queda como borrador recuperable y lo escrito no se pierde.
+ *
+ * Catalogación asistida (fase 7C): «Analizar con IA» comprueba fotos y
+ * servicio, crea el borrador UNA vez si hace falta y muestra las sugerencias
+ * en este mismo formulario. Nada de la IA se guarda sin confirmación: las
+ * decisiones (círculo, ✕) se envían al guardar, en una sola petición.
  */
 export async function vistaFormularioReal(c, ctx, id) {
   const catalogos = await api.catalogosAdmin();
@@ -225,7 +242,6 @@ export async function vistaFormularioReal(c, ctx, id) {
   let valores = ficha ? fichaAValores(ficha) : { tipo: 'moneda', era: 'DC', paisesVarios: false, tematicas: [], paises: [], existencias: [], fechaIngreso: hoyISO() };
   let errores = {};
   let aviso = null;              // { tipo: 'error'|'ok'|'conflicto', texto }
-  let sugeridos = {};            // preparación para Gemini: { campo: { anterior, sugerido } }
   const fotosNuevas = {};        // pos → File (aún no subido)
   const vistas = {};             // pos → object URL de la vista previa (se revoca)
   const retirar = new Set();     // ids de imagen a retirar al guardar
@@ -233,7 +249,22 @@ export async function vistaFormularioReal(c, ctx, id) {
   let tablaExist = null;
   let renovandoUrls = false;
 
+  // Catalogación asistida
+  const flujo = crearFlujoIA({ api });
+  let ia = IA.estadoInicialIA();
+  let servicioIA = { estado: 'cargando', datos: null };
+  let analizando = false;
+  let guardando = false;
+  let errorIA = null;            // { texto, reintentar }
+  let fotosCambiadas = false;
+  let controlAnalisis = null;
+  let fotosAnalisis = [];        // archivos elegidos SOLO para analizar (no se suben a Storage)
+  let borradorAutomatico = false; // borrador creado por «Analizar con IA» en esta visita
+  let salidaDecidida = false;
+  let vigente = true;
+
   const paisesOrdenados = ecuadorPrimero(catalogos.paises ?? [], (p) => p.codigo === 'ECU');
+  const usaIA = () => !ficha || ficha.estado === 'BORRADOR';
 
   function leerFormulario() {
     const f = $('#f-real', c); if (!f) return;
@@ -246,6 +277,15 @@ export async function vistaFormularioReal(c, ctx, id) {
     if (esIndividual(valores.tipo)) valores.paises = fd.get('pais') ? [Number(fd.get('pais'))] : [];
     if (tablaExist) valores.existencias = tablaExist.valor();
   }
+
+  const sugerenciasIA = () => IA.sugerenciasDelFormulario(ia.detalle, valores.tipo);
+  /** Indicador de la IA de un campo ('' si no tiene sugerencia). */
+  function marcaIA(campo) {
+    const s = sugerenciasIA().get(campo);
+    return s ? IA.marcaCampoHTML(campo, s, ia, valores, { tipo: valores.tipo, catalogos }) : '';
+  }
+  const ranuraIA = (campo) => `<span class="ia-ranura" data-ia-slot="${esc(campo)}">${marcaIA(campo)}</span>`;
+  const claseIA = (campo) => (ia.rellenos[campo] ? 'sugerido-ia' : '');
 
   function campoHTML(def) {
     const v = valores[def.k] ?? '';
@@ -266,9 +306,8 @@ export async function vistaFormularioReal(c, ctx, id) {
       const extra = def.t === 'entero' ? `min="${def.min}" max="${def.max}" step="1"` : def.t === 'decimal' ? 'inputmode="decimal"' : def.max ? `maxlength="${def.max}"` : '';
       control = `<input id="${idc}" name="${def.k}" type="${tipo}" ${extra} value="${esc(v)}" autocomplete="off">`;
     }
-    const sug = sugeridos[def.k];
-    return `<label class="campo ${def.ancho ?? ''} ${err ? 'con-error' : ''} ${sug ? 'sugerido-ia' : ''}" for="${idc}" data-campo="${def.k}">${esc(def.etq)}${def.req ? ' *' : ''}${control}
-      ${sug ? `<span class="sugerencia">Valor sugerido por IA · <button type="button" data-ia-aceptar="${def.k}">Aceptar</button><button type="button" data-ia-descartar="${def.k}">Descartar</button></span>` : ''}
+    return `<label class="campo ${def.ancho ?? ''} ${err ? 'con-error' : ''} ${claseIA(def.k)}" for="${idc}" data-campo="${def.k}">${esc(def.etq)}${def.req ? ' *' : ''}${control}
+      ${ranuraIA(def.k)}
       ${err ? `<span class="error">${esc(err)}</span>` : def.ayuda ? `<span class="ayuda">${esc(def.ayuda)}</span>` : ''}</label>`;
   }
 
@@ -277,15 +316,17 @@ export async function vistaFormularioReal(c, ctx, id) {
     const opts = (actual) => opcionesCatalogo(paisesOrdenados, actual);
     if (esIndividual(valores.tipo)) {
       const actual = valores.paises[0] ?? '';
-      return `<label class="campo ${err ? 'con-error' : ''} ${sugeridos.paises ? 'sugerido-ia' : ''}" data-campo="paises">País *<select name="pais" id="r-pais"><option value="">Elige el país…</option>
+      return `<label class="campo ${err ? 'con-error' : ''} ${claseIA('paises')}" data-campo="paises">País *<select name="pais" id="r-pais"><option value="">Elige el país…</option>
         ${opts(actual).map((o) => `<option value="${o.id}" ${Number(actual) === o.id ? 'selected' : ''}>${esc(o.texto)}</option>`).join('')}</select>
+        ${ranuraIA('paises')}
         ${err ? `<span class="error">${esc(err)}</span>` : '<span class="ayuda">Un solo país: forma parte del código de inventario.</span>'}</label>`;
     }
     const elegidos = valores.paises.map((pid) => (catalogos.paises ?? []).find((p) => p.id === Number(pid))).filter(Boolean);
-    return `<div class="campo ancho ${err ? 'con-error' : ''}" data-campo="paises">Países *
+    return `<div class="campo ancho ${err ? 'con-error' : ''} ${claseIA('paises')}" data-campo="paises">Países *
       <div class="chips">${elegidos.map((p) => `<button type="button" class="chip" data-quitar-pais="${p.id}" aria-label="Quitar ${esc(p.nombre)}">${esc(p.nombre)}${p.activo ? '' : ' (inactivo)'}</button>`).join('') || '<span class="tenue">Sin países.</span>'}</div>
       <div class="fila-botones"><select id="r-agregar-pais" aria-label="Agregar país"><option value="">Agregar país…</option>${opts(null).filter((o) => !valores.paises.includes(o.id)).map((o) => `<option value="${o.id}">${esc(o.texto)}</option>`).join('')}</select>
       <label style="display:flex;gap:8px;align-items:center;font-weight:500"><input type="checkbox" name="paisesVarios" ${valores.paisesVarios ? 'checked' : ''} style="width:18px;height:18px;min-height:0">Países varios</label></div>
+      ${ranuraIA('paises')}
       ${err ? `<span class="error">${esc(err)}</span>` : '<span class="ayuda">Un set puede tener varios países o marcarse como «países varios».</span>'}</div>`;
   }
 
@@ -297,18 +338,32 @@ export async function vistaFormularioReal(c, ctx, id) {
       const quitar = actual && retirar.has(actual.id);
       const src = nueva ?? (actual && !quitar ? urlImagenSegura(actual.url) : null);
       const err = errores[`foto${pos}`];
-      return `<div class="foto-real"><div class="foto-slot ${err ? 'con-error' : ''}" data-pos="${pos}" tabindex="0" role="button" aria-label="Elegir foto: ${esc(NOMBRE_POS[pos])}">
+      return `<div class="foto-real"><div class="foto-slot ${err ? 'con-error' : ''}" data-pos="${pos}" tabindex="0" role="button" aria-label="Elegir foto: ${esc(NOMBRE_POS[pos])}" ${analizando ? 'aria-disabled="true"' : ''}>
         ${src ? `<img src="${esc(src)}" alt="" data-foto-img="${pos}">` : `Foto ${pos}<br>${esc(NOMBRE_POS[pos].split(' ')[0].toLowerCase())}`}</div>
         <small>${esc(NOMBRE_POS[pos])}${nueva ? ' · nueva, se subirá al guardar' : ''}${quitar ? ' · se quitará al guardar' : ''}</small>
-        ${nueva ? `<button type="button" class="btn-txt" data-descartar-foto="${pos}">Descartar nueva</button>` : ''}
+        ${nueva ? `<button type="button" class="btn-txt" data-descartar-foto="${pos}" ${analizando ? 'disabled' : ''}>Descartar nueva</button>` : ''}
         ${actual && !nueva ? (quitar ? `<button type="button" class="btn-txt" data-deshacer-quitar="${esc(actual.id)}">Deshacer</button>` : `<button type="button" class="btn-txt" data-quitar-foto="${esc(actual.id)}">Quitar</button>`) : ''}
         ${err ? `<span class="error">${esc(err)}</span>` : ''}</div>`;
     }).join('');
   }
 
+  /** Fotos que se enviarían a la IA: las nuevas de este equipo o, si no hay, las elegidas solo para el análisis. */
+  function fuenteFotos() {
+    const posiciones = [1, 2, 3].filter((p) => fotosNuevas[p]);
+    if (posiciones.length) return { cantidad: posiciones.length, origen: 'nuevas', archivos: posiciones.map((p) => fotosNuevas[p]), posiciones };
+    if (fotosAnalisis.length) return { cantidad: fotosAnalisis.length, origen: 'analisis', archivos: [...fotosAnalisis], posiciones: [] };
+    return { cantidad: 0, origen: null, archivos: [], posiciones: [], guardadas: (ficha?.fotos ?? []).length > 0 };
+  }
+
+  const panelIA = () => IA.panelIAHTML({
+    servicio: servicioIA, ficha, analizando, ocupado: guardando, error: errorIA, ia, valores, tipo: valores.tipo,
+    fotos: fuenteFotos(), fotosCambiadas, catalogos,
+  });
+
   function pintar() {
     const nueva = !ficha;
     const e = ficha ? estadoVisible(ficha) : null;
+    const bloqueado = analizando || guardando ? 'disabled' : '';
     c.innerHTML = `<p class="eyebrow">${nueva ? 'Nueva ficha' : 'Editar ficha'}</p>
     <div class="seccion-cab" style="margin-bottom:12px"><h1 style="margin:0">${nueva ? 'Registrar pieza' : esc(ficha.nombre || ficha.denominacion || 'Ficha sin nombre')}</h1>${e ? `<span class="chip ${e.clase}">${esc(e.texto)}</span>` : ''}</div>
     <div id="aviso">${aviso ? `<div class="nota ${aviso.tipo === 'ok' ? 'nota-ok' : 'nota-error'}" role="${aviso.tipo === 'ok' ? 'status' : 'alert'}">${esc(aviso.texto)}
@@ -316,7 +371,7 @@ export async function vistaFormularioReal(c, ctx, id) {
     <form id="f-real" novalidate><div class="ficha-form-layout">
       <div class="panel">
         <div class="form-rejilla" style="margin-bottom:16px">
-          <label class="campo">Tipo de pieza<select name="tipo" id="r-tipo" ${nueva ? '' : 'disabled'}>${TIPOS_REALES.map((t) => `<option value="${t}" ${valores.tipo === t ? 'selected' : ''}>${esc(nombreTipo(t))}</option>`).join('')}</select></label>
+          <label class="campo">Tipo de pieza<select name="tipo" id="r-tipo" ${nueva && !analizando ? '' : 'disabled'}>${TIPOS_REALES.map((t) => `<option value="${t}" ${valores.tipo === t ? 'selected' : ''}>${esc(nombreTipo(t))}</option>`).join('')}</select></label>
           <label class="campo doble">Código de inventario<input value="${esc(ficha?.codigoInventario ?? '')}" placeholder="Se asigna al aprobar" disabled><span class="ayuda">${ficha?.codigoInventario ? 'Generado por PostgreSQL al aprobar.' : 'Lo genera la base de datos al aprobar la ficha (no el navegador).'}</span></label>
         </div>
         <div class="form-rejilla">${paisesHTML()}${CAMPOS_REALES[valores.tipo].map(campoHTML).join('')}</div>
@@ -327,17 +382,16 @@ export async function vistaFormularioReal(c, ctx, id) {
       <div class="lista">
         <div class="panel"><h3>Fotografías</h3><p class="tenue" style="font-size:13px">JPG, PNG o WebP, máx. 8 MB cada una. La foto 1 es la de presentación y es necesaria para publicar.</p>
           <div class="fotos-ficha" id="r-fotos">${fotosHTML()}</div>
-          <input type="file" id="r-archivo" accept="${ACEPTA_FOTO.join(',')}" hidden></div>
-        <div class="panel" style="background:var(--oro-claro)"><h3>Catalogación asistida</h3>
-          <p style="font-size:13.5px">En la próxima fase, la IA propondrá atributos a partir de las fotos. Los valores sugeridos se marcarán en este mismo formulario para aceptarlos, corregirlos o descartarlos; calidad, precio y existencias siempre los defines tú.</p>
-          <button type="button" class="btn btn-sec" disabled>Sugerir atributos con IA (próximamente)</button></div>
+          <input type="file" id="r-archivo" accept="${ACEPTA_FOTO.join(',')}" hidden>
+          <input type="file" id="r-archivo-ia" accept="${ACEPTA_FOTO.join(',')}" multiple hidden></div>
+        <div class="panel panel-ia" id="r-ia" style="background:var(--oro-claro)" aria-live="polite">${usaIA() ? panelIA() : IA.panelIAHTML({ servicio: servicioIA, ficha })}</div>
         ${ficha ? `<div class="panel"><h3>Estado</h3><p>${e ? `<span class="chip ${e.clase}">${esc(e.texto)}</span>` : ''} · versión ${esc(ficha.version)}</p>
           <p class="tenue" style="font-size:13px">Aprobar no publica la pieza. Publícala desde <a href="#admin-publicaciones">Publicaciones</a>.</p>
           <div class="fila-botones"><button type="button" class="btn btn-sec btn-sm" data-precios-ficha>Historial de precios</button></div></div>` : ''}
       </div></div>
-      <div class="fila-botones" style="margin-top:18px"><a class="btn btn-sec" href="#admin">Volver al inventario</a>
-        <button class="btn btn-pri" type="submit" data-accion="guardar">${!ficha || ficha.estado === 'BORRADOR' ? 'Guardar borrador' : 'Guardar cambios'}</button>
-        ${!ficha || ficha.estado === 'BORRADOR' ? '<button class="btn btn-oro" type="submit" data-accion="aprobar">Guardar y aprobar</button>' : ''}</div>
+      <div class="fila-botones" style="margin-top:18px"><a class="btn btn-sec" href="#admin" data-volver>Volver al inventario</a>
+        <button class="btn btn-pri" type="submit" data-accion="guardar" ${bloqueado}>${!ficha || ficha.estado === 'BORRADOR' ? 'Guardar borrador' : 'Guardar cambios'}</button>
+        ${!ficha || ficha.estado === 'BORRADOR' ? `<button class="btn btn-oro" type="submit" data-accion="aprobar" ${bloqueado}>Guardar y aprobar</button>` : ''}</div>
     </form>`;
     tablaExist = crearTablaExistencias($('#r-existencias', c), {
       lista: valores.existencias.map((x) => ({ idUbicacion: x.idUbicacion, cantidad: String(x.cantidad) })),
@@ -346,52 +400,202 @@ export async function vistaFormularioReal(c, ctx, id) {
     });
   }
 
-  /** Recarga la ficha desde el servidor (URLs firmadas nuevas, versión vigente). */
+  /** Repinta conservando el campo con el foco (el encargado puede estar escribiendo mientras la IA responde). */
+  function pintarConservandoFoco() {
+    const activo = document.activeElement;
+    const idActivo = activo && c.contains(activo) && activo.id ? activo.id : null;
+    const seleccion = idActivo && typeof activo.selectionStart === 'number' ? [activo.selectionStart, activo.selectionEnd] : null;
+    pintar();
+    if (!idActivo) return;
+    const n = c.querySelector(`#${CSS.escape(idActivo)}`);
+    if (!n) return;
+    n.focus({ preventScroll: true });
+    if (seleccion) { try { n.setSelectionRange(...seleccion); } catch { /* campos sin selección (number, date) */ } }
+  }
+
+  /** Repinta solo los indicadores, el panel de la IA y los botones (sin tocar lo que se está escribiendo). */
+  function refrescarIA() {
+    if (!vigente) return;
+    const panel = $('#r-ia', c);
+    if (panel) panel.innerHTML = usaIA() ? panelIA() : IA.panelIAHTML({ servicio: servicioIA, ficha });
+    for (const ranura of $$('[data-ia-slot]', c)) {
+      const campo = ranura.dataset.iaSlot;
+      ranura.innerHTML = marcaIA(campo);
+      ranura.closest('[data-campo]')?.classList.toggle('sugerido-ia', Boolean(ia.rellenos[campo]));
+    }
+    const bloqueado = analizando || guardando;
+    $$('button[type="submit"]', c).forEach((b) => { b.disabled = bloqueado; });
+    const tipo = $('#r-tipo', c); if (tipo) tipo.disabled = Boolean(ficha) || analizando;
+    $$('.foto-slot', c).forEach((s) => { if (analizando) s.setAttribute('aria-disabled', 'true'); else s.removeAttribute('aria-disabled'); });
+    $$('[data-descartar-foto]', c).forEach((b) => { b.disabled = analizando; });
+  }
+
+  /** Recarga la ficha desde el servidor (URLs firmadas nuevas, versión vigente) y vuelve a mostrar lo preparado de la IA. */
   function aplicarFicha(nuevaFicha) {
     ficha = nuevaFicha;
     valores = fichaAValores(ficha);
     retirar.clear();
+    ({ valores, ia } = IA.reaplicar(valores, ia));
   }
 
   /** El resultado se muestra arriba del formulario; los botones están abajo: se lleva la vista al aviso. */
   const verAviso = () => $('#aviso', c)?.firstElementChild?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   function marcarErrores(e) { errores = e; aviso = { tipo: 'error', texto: 'Revisa los campos marcados.' }; pintar(); $('.con-error input, .con-error select, .con-error textarea', c)?.focus(); }
 
+  /* ---------------------- Catalogación asistida ---------------------- */
+  async function comprobarServicio() {
+    try {
+      const e = await api.estadoCatalogacionIA();
+      servicioIA = { estado: e?.disponible === true ? 'disponible' : 'no', datos: e ?? null };
+    } catch {
+      servicioIA = { estado: 'no', datos: null }; // sin detalles técnicos: el registro manual sigue igual
+    }
+    return servicioIA;
+  }
+
+  /** Antes de reemplazar un valor que la ficha ya tiene, el encargado lo autoriza expresamente. */
+  async function autorizarReemplazo(campos) {
+    const guardados = ficha ? fichaAValores(ficha) : {};
+    const filas = campos.map((campo) => {
+      const s = sugerenciasIA().get(campo);
+      const local = s ? ia.locales[s.id] : null;
+      const nuevo = local?.decision === 'CORREGIDA' ? local.valor : s?.valorSugerido;
+      return `<li><strong>${esc(IA.etiquetaCampo(campo, valores.tipo))}</strong>: ${esc(IA.textoValor(campo, guardados[campo], { catalogos, tipo: valores.tipo }))} → ${esc(IA.textoValor(campo, nuevo, { catalogos, tipo: valores.tipo }))}</li>`;
+    }).join('');
+    const op = await preguntar('Reemplazar valores guardados', `<p>Estos campos ya tenían un valor guardado en la ficha:</p><ul>${filas}</ul><p class="tenue">Solo se reemplazan si lo autorizas.</p>`,
+      [['si', 'Reemplazar', 'btn-pri'], ['no', 'Mantener los guardados', 'btn-sec']]);
+    return op === 'si';
+  }
+
+  const analizar = unaALaVez(async (forzar = false) => {
+    if (analizando || guardando || !usaIA()) return;
+    leerFormulario();
+    errorIA = null;
+    const fuente = fuenteFotos();
+    if (!fuente.cantidad) { errorIA = { texto: 'Elige al menos una foto para analizar.', reintentar: false }; refrescarIA(); return; }
+    if (Object.keys(ia.locales).length && !confirm('Tienes decisiones sobre las sugerencias que aún no se guardaron. Si vuelves a analizar, se descartarán. ¿Continuar?')) return;
+    analizando = true;
+    refrescarIA();
+    let paso = 'servicio';
+    try {
+      // 1) Servicio disponible: si no, no se crea ningún borrador.
+      if ((await comprobarServicio()).estado !== 'disponible') return;
+      const maximo = servicioIA.datos?.fotos?.maximas ?? 3;
+      const archivos = fuente.archivos.slice(0, maximo);
+      // 2) Datos válidos para el borrador (los rellenos sin confirmar nunca se envían).
+      const efectivos = IA.valoresSinRellenos(valores, ia);
+      const previos = validarFormato(efectivos);
+      if (Object.keys(previos).length) { analizando = false; marcarErrores(previos); return; }
+      // 3) Borrador: se reutiliza el existente o se crea una sola vez (con reconciliación si la respuesta se perdió).
+      if (!ficha) {
+        paso = 'borrador';
+        const r = await flujo.asegurarBorrador(valoresAPayload(efectivos));
+        if (!vigente) return;
+        aplicarFicha(r.ficha);
+        borradorAutomatico = true;
+        history.replaceState(null, '', `#admin-editar-${encodeURIComponent(ficha.id)}`);
+        aviso = { tipo: 'ok', texto: r.recuperada ? 'Se recuperó el borrador que ya se había creado; no se creó otro.' : 'Se creó un borrador para analizar las fotos. Lo que escribiste se guardó en él.' };
+        pintar();
+      }
+      // 4) Análisis (sin bloqueos en el servidor; puede tardar).
+      paso = 'analisis';
+      controlAnalisis = new AbortController();
+      const detalle = await api.analizarFotosIA(ficha.id, ficha.version, archivos, { forzar, senal: controlAnalisis.signal });
+      if (!vigente) return;
+      leerFormulario(); // lo escrito durante el análisis se respeta: solo se completan campos vacíos
+      ({ ia, valores } = IA.aplicarAnalisis(ia, valores, detalle, {
+        tipo: valores.tipo, catalogos, firma: IA.firmaFotos(archivos), reutilizada: detalle?.reutilizada === true,
+      }));
+      fotosCambiadas = false;
+      for (const pos of [1, 2, 3]) delete errores[`foto${pos}`];
+      analizando = false;
+      pintarConservandoFoco();
+    } catch (err) {
+      if (!vigente) return;
+      if (paso === 'borrador') {
+        if (err.esValidacion) { errores = erroresPorCampo(err.detalle); }
+        errorIA = { texto: `No se pudo crear el borrador para analizar: ${textoError(err)} No se consultó a la IA; lo que escribiste se conserva.`, reintentar: err.tipo === 'conexion' };
+      } else {
+        const m = IA.mensajeErrorIA(err);
+        errorIA = m;
+        if (m.fotos && fuente.origen === 'nuevas') fuente.posiciones.forEach((pos, i) => { if (m.fotos[`foto${i + 1}`]) errores[`foto${pos}`] = m.fotos[`foto${i + 1}`]; });
+        if (m.conflicto) aviso = { tipo: 'conflicto', texto: m.texto };
+      }
+    } finally {
+      analizando = false;
+      controlAnalisis = null;
+      if (vigente) {
+        if ($('#r-fotos', c)) $('#r-fotos', c).innerHTML = fotosHTML();
+        refrescarIA();
+      }
+    }
+  });
+
+  /** Reapertura de un borrador: se recupera el último análisis sin consultar a Gemini ni tocar los valores actuales. */
+  async function cargarAnalisisAnterior() {
+    if (!ficha || ficha.estado !== 'BORRADOR') return;
+    try {
+      const detalle = await flujo.cargarAnterior(ficha.id);
+      if (!detalle || !vigente || ia.detalle) return;
+      leerFormulario();
+      ({ ia, valores } = IA.aplicarAnalisis(ia, valores, detalle, { tipo: valores.tipo, catalogos, historial: true, rellenar: false }));
+      refrescarIA();
+    } catch { /* sin historial (o sin 004): el formulario manual sigue igual */ }
+  }
+
+  /** Antes de aprobar: sugerencias que se ven en el formulario pero nadie confirmó. */
+  async function resolverPendientesAntesDeAprobar() {
+    const pendientes = IA.rellenosPendientes(ia, valores);
+    if (!pendientes.length) return true;
+    const lista = pendientes.map((p) => `<li>${esc(IA.etiquetaCampo(p.campo, valores.tipo))}: ${esc(IA.textoValor(p.campo, p.sugerido, { catalogos, tipo: valores.tipo }))}</li>`).join('');
+    const op = await preguntar('Sugerencias sin confirmar', `<p>Estos valores los propuso la IA y todavía no los confirmaste:</p><ul>${lista}</ul>
+      <p class="tenue">Si apruebas sin ellos, esos campos quedan como estaban (las sugerencias siguen registradas como pendientes).</p>`,
+    [['revisar', 'Revisarlas', 'btn-pri'], ['descartar', 'Descartarlas y aprobar', 'btn-sec'], ['sin', 'Aprobar sin ellas', 'btn-sec']], { ancho: 560 });
+    if (op === 'descartar') {
+      for (const p of pendientes) ({ ia, valores } = IA.descartar(ia, p.idSugerencia, valores));
+      pintar();
+      return true;
+    }
+    if (op === 'sin') {
+      valores = IA.valoresSinRellenos(valores, ia);
+      ia = { ...ia, rellenos: {} };
+      pintar();
+      return true;
+    }
+    if (op === 'revisar') $(`[data-campo="${CSS.escape(pendientes[0].campo)}"] .ia-circulo`, c)?.focus();
+    return false;
+  }
+
   const guardar = unaALaVez(async (aprobar) => {
+    if (analizando) return;
     leerFormulario();
     // Precio y decimales con coma → punto (sin convertir a número).
     for (const k of ['precio', 'pesoGramos', 'fineza', 'contenidoOnzaTroy']) if (valores[k]) valores[k] = normalizarDecimal(valores[k]);
+    ia = IA.depurarLocales(ia, valores);
     const debeAprobar = aprobar || ficha?.estado === 'APROBADO';
-    const previos = debeAprobar ? validarAprobacion(valores) : validarFormato(valores);
+    if (aprobar && usaIA() && !(await resolverPendientesAntesDeAprobar())) return;
+    const efectivos = IA.valoresSinRellenos(valores, ia);
+    const previos = debeAprobar ? validarAprobacion(efectivos) : validarFormato(efectivos);
     if (Object.keys(previos).length) return marcarErrores(previos);
     errores = {}; aviso = null;
-    $$('button[type="submit"]', c).forEach((b) => { b.disabled = true; });
-    const pasos = [];
-    try {
-      // 1) Ficha: crear (borrador) o actualizar solo lo que cambió.
-      if (!ficha) {
-        aplicarFicha(await api.crearPieza(valoresAPayload(valores)));
-        history.replaceState(null, '', `#admin-editar-${encodeURIComponent(ficha.id)}`); // misma vista; recargar la página no pierde el borrador
-        pasos.push('ficha creada como borrador');
-      } else {
-        const cuerpo = valoresAPayload(valores, { original: ficha });
-        if (Object.keys(cuerpo).some((k) => k !== 'version')) { aplicarFicha(await api.actualizarPieza(ficha.id, cuerpo)); pasos.push('ficha guardada'); }
-      }
-      // 2) Fotos nuevas (multipart con la versión vigente) y fotos a retirar.
-      if (Object.keys(fotosNuevas).length) {
-        try {
-          aplicarFicha(await api.subirFotos(ficha.id, ficha.version, fotosNuevas));
-          for (const pos of Object.keys(fotosNuevas)) { URL.revokeObjectURL(vistas[pos]); delete vistas[pos]; delete fotosNuevas[pos]; }
-          pasos.push('fotos subidas');
-        } catch (err) { err.paso = 'fotos'; throw err; }
-      }
-      for (const idImagen of [...retirar]) {
-        try { aplicarFicha(await api.retirarFoto(ficha.id, idImagen, ficha.version)); pasos.push('foto retirada'); }
-        catch (err) { err.paso = 'fotos'; throw err; }
-      }
-      // 3) Aprobar (PostgreSQL asigna el código). No publica.
-      if (aprobar && ficha.estado === 'BORRADOR') {
-        aplicarFicha(await api.aprobarPieza(ficha.id, ficha.version));
+    guardando = true;
+    refrescarIA();
+    const antes = ficha;
+    const r = await flujo.guardarFicha({ ficha, valores: efectivos, ia, fotosNuevas, retirar: [...retirar], aprobar, autorizar: autorizarReemplazo });
+    guardando = false;
+    if (!vigente) return;
+    ia = r.ia;
+    if (r.fotosSubidas) for (const pos of Object.keys(fotosNuevas)) { URL.revokeObjectURL(vistas[pos]); delete vistas[pos]; delete fotosNuevas[pos]; }
+    for (const idImagen of r.retiradas) retirar.delete(idImagen);
+    if (r.ficha && r.ficha !== antes) {
+      const pendientesRetirar = [...retirar];
+      aplicarFicha(r.ficha); // los valores guardados mandan; lo preparado de la IA se vuelve a mostrar
+      pendientesRetirar.forEach((x) => retirar.add(x));
+      if (!antes) history.replaceState(null, '', `#admin-editar-${encodeURIComponent(ficha.id)}`); // recargar la página no pierde el borrador
+    }
+    if (r.ok) {
+      borradorAutomatico = false; // el encargado ya guardó: cancelar no vuelve a preguntar
+      if (r.aprobada) {
         aviso = { tipo: 'ok', texto: `Ficha aprobada. Código de inventario: ${ficha.codigoInventario}. La pieza sigue sin publicar.` };
         pintar();
         dialogo('Ficha aprobada', `<p>Código de inventario asignado por la base de datos:</p><p class="precio-grande">${esc(ficha.codigoInventario)}</p>
@@ -399,20 +603,48 @@ export async function vistaFormularioReal(c, ctx, id) {
           <div class="fila-botones"><a class="btn btn-pri" href="#admin-publicaciones" data-cerrar>Ir a Publicaciones</a><button class="btn btn-sec" data-cerrar>Seguir editando</button></div>`, { ancho: 480 });
         return;
       }
-      aviso = { tipo: 'ok', texto: pasos.length ? `Guardado: ${pasos.join(', ')}.` : 'No había cambios por guardar.' };
+      const sinConfirmar = IA.rellenosPendientes(ia, valores).length;
+      const nota = sinConfirmar ? ` ${sinConfirmar} ${sinConfirmar === 1 ? 'sugerencia sigue' : 'sugerencias siguen'} sin confirmar (no se guardaron).` : '';
+      aviso = { tipo: 'ok', texto: `${r.pasos.length ? `Guardado: ${r.pasos.join(', ')}.` : 'No había cambios por guardar.'}${nota}` };
       pintar(); verAviso();
-    } catch (err) {
-      const guardada = ficha ? ` La ficha ${ficha.codigoInventario || 'en borrador'} ya está guardada; lo que escribiste se conserva para reintentar.` : '';
-      if (err.esConflicto) aviso = { tipo: 'conflicto', texto: `${err.message} Tus cambios no se aplicaron sobre la versión de otra persona.` };
-      else if (err.esValidacion || err.tipo === 'tamano') { errores = erroresPorCampo(err.detalle); aviso = { tipo: 'error', texto: `${err.message}${guardada}` }; }
-      else if (err.esSesion) aviso = { tipo: 'error', texto: `${err.message} Lo que escribiste se conserva.` };
-      else aviso = { tipo: 'error', texto: `${err.paso === 'fotos' ? 'Las fotos no se pudieron guardar: ' : ''}${textoError(err)}${guardada}` };
-      if (err.tipo === 'tamano') for (const pos of Object.keys(fotosNuevas)) errores[`foto${pos}`] ??= 'Revisa el tamaño de esta foto (máx. 8 MB).';
-      pintar(); verAviso();
+      return;
     }
+    const err = r.error;
+    const guardada = ficha ? ` La ficha ${ficha.codigoInventario || 'en borrador'} ya está guardada; lo que escribiste se conserva para reintentar.` : '';
+    if (err.esConflicto && !IA.esConflictoSobrescribir(err)) aviso = { tipo: 'conflicto', texto: `${err.message} Tus cambios no se aplicaron sobre la versión de otra persona.` };
+    else if (err.tipo === 'sinAutorizacion') aviso = { tipo: 'error', texto: `${err.message} ${textoGuardadoParcial(r)}` };
+    else if ((err.esValidacion || err.tipo === 'tamano') && r.paso !== 'decisiones') { errores = erroresPorCampo(err.detalle); aviso = { tipo: 'error', texto: `${err.message}${guardada}` }; }
+    else if (err.esSesion) aviso = { tipo: 'error', texto: `${err.message} Lo que escribiste se conserva.` };
+    else if (err.tipo === 'borradorDudoso') aviso = { tipo: 'error', texto: err.message };
+    else aviso = { tipo: 'error', texto: r.paso === 'ficha' && !r.pasos.length ? `${textoError(err)}${guardada}` : textoGuardadoParcial(r) };
+    if (err.tipo === 'tamano') for (const pos of Object.keys(fotosNuevas)) errores[`foto${pos}`] ??= 'Revisa el tamaño de esta foto (máx. 8 MB).';
+    pintar(); verAviso();
   });
 
+  /** Cancelar con un borrador creado solo para analizar: conservarlo o enviarlo a la papelera (nunca se borra definitivamente). */
+  async function salir() {
+    const pendientes = [];
+    if (Object.keys(fotosNuevas).length) pendientes.push('las fotos de este equipo aún no se subieron');
+    if (Object.keys(ia.locales).length) pendientes.push('tus decisiones sobre las sugerencias no se guardaron');
+    const op = await preguntar('¿Qué hacemos con el borrador?', `<p>Al analizar con IA se creó un borrador de esta ficha.</p>
+      ${pendientes.length ? `<p class="nota">Atención: ${esc(pendientes.join(' y '))}. Para conservarlas, usa «Guardar borrador».</p>` : ''}
+      <p class="tenue">Las consultas a la IA quedan registradas en cualquier caso. La papelera se puede restaurar.</p>`,
+    [['conservar', 'Conservar el borrador', 'btn-pri'], ['papelera', 'Enviar a la papelera', 'btn-peligro'], ['seguir', 'Seguir editando', 'btn-sec']]);
+    if (op === 'conservar') { salidaDecidida = true; location.hash = 'admin'; return; }
+    if (op !== 'papelera') return;
+    try {
+      await api.eliminarPieza(ficha.id, ficha.version);
+      salidaDecidida = true;
+      toast('Borrador enviado a la papelera');
+      location.hash = 'admin';
+    } catch (err) { toast(err.esConflicto ? `${textoError(err)} Recarga la ficha.` : textoError(err), 'error'); }
+  }
+
   pintar();
+  if (usaIA()) {
+    comprobarServicio().then(() => refrescarIA());
+    cargarAnalisisAnterior();
+  }
 
   c.addEventListener('submit', (e) => { e.preventDefault(); guardar(e.submitter?.dataset.accion === 'aprobar'); });
   /** Al corregir un campo marcado, su aviso desaparece (el resto se conserva hasta el próximo guardado). */
@@ -426,19 +658,31 @@ export async function vistaFormularioReal(c, ctx, id) {
   });
   c.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'r-tipo') { leerFormulario(); valores.tipo = t.value; errores = {}; sugeridos = {}; pintar(); return; }
-    if (t.id === 'r-agregar-pais' && t.value) { leerFormulario(); valores.paises = [...valores.paises, Number(t.value)]; pintar(); return; }
+    if (t.id === 'r-tipo') { leerFormulario(); valores.tipo = t.value; errores = {}; pintar(); return; }
+    if (t.id === 'r-agregar-pais' && t.value) { leerFormulario(); valores.paises = [...valores.paises, Number(t.value)]; ia = IA.alCambiarCampo(ia, 'paises', valores.paises); pintar(); return; }
     if (t.id === 'r-archivo') { elegirFoto(t.files?.[0]); return; }
-    if (t.name && sugeridos[t.name]) { const { [t.name]: _, ...resto } = sugeridos; sugeridos = resto; t.closest('.campo')?.classList.remove('sugerido-ia'); t.closest('.campo')?.querySelector('.sugerencia')?.remove(); }
+    if (t.id === 'r-archivo-ia') { elegirFotosAnalisis([...(t.files ?? [])]); return; }
+    if (t.name && ia.detalle) {
+      leerFormulario();
+      const campo = t.name === 'pais' ? 'paises' : t.name;
+      ia = IA.alCambiarCampo(ia, campo, valores[campo]);
+      refrescarIA();
+    }
     if ((t.name === 'anioInicio' || t.name === 'era') && !periodoManual && $('#r-periodo', c)) { $('#r-periodo', c).value = periodoSugerido($('#r-anioInicio', c)?.value, $('#r-era', c)?.value) ?? ''; }
     if (t.name === 'periodo') periodoManual = Boolean(t.value);
     if ((t.name === 'pesoGramos' || t.name === 'fineza') && $('#r-contenidoOnzaTroy', c) && !$('#r-contenidoOnzaTroy', c).value) {
       $('#r-contenidoOnzaTroy', c).value = onzasPropuestas($('#r-pesoGramos', c)?.value, $('#r-fineza', c)?.value);
     }
   });
+
+  /** Tras cambiar fotos: si ya hay un análisis de otras fotos, se avisa que sus sugerencias son de las anteriores. */
+  function revisarCambioFotos() {
+    if (ia.firma) fotosCambiadas = IA.firmaFotos(fuenteFotos().archivos) !== ia.firma;
+    refrescarIA();
+  }
   let posDestino = 1;
   function elegirFoto(archivo) {
-    if (!archivo) return;
+    if (!archivo || analizando) return;
     if (!ACEPTA_FOTO.includes(archivo.type)) { toast('Formato no permitido: usa JPG, PNG o WebP.', 'error'); return; }
     if (archivo.size > LIMITES.bytesFoto) { toast('La foto supera 8 MB.', 'error'); return; }
     leerFormulario();
@@ -447,28 +691,92 @@ export async function vistaFormularioReal(c, ctx, id) {
     vistas[posDestino] = URL.createObjectURL(archivo); // vista previa local: nunca se guarda en localStorage
     delete errores[`foto${posDestino}`];
     $('#r-fotos', c).innerHTML = fotosHTML();
+    revisarCambioFotos();
+  }
+  function elegirFotosAnalisis(archivos) {
+    if (!archivos.length || analizando) return;
+    const maximo = servicioIA.datos?.fotos?.maximas ?? 3;
+    if (archivos.length > maximo) { toast(`Elige como máximo ${maximo} fotos.`, 'error'); return; }
+    if (archivos.some((a) => !ACEPTA_FOTO.includes(a.type))) { toast('Formato no permitido: usa JPG, PNG o WebP.', 'error'); return; }
+    if (archivos.some((a) => a.size > LIMITES.bytesFoto)) { toast('Alguna foto supera 8 MB.', 'error'); return; }
+    leerFormulario();
+    fotosAnalisis = archivos; // solo en memoria: no se suben ni se guardan en el navegador
+    errorIA = null;
+    revisarCambioFotos();
   }
   c.addEventListener('click', async (e) => {
+    const volver = e.target.closest('[data-volver]');
+    if (volver && borradorAutomatico && ficha?.estado === 'BORRADOR') { e.preventDefault(); salir(); return; }
     const slot = e.target.closest('.foto-slot[data-pos]');
-    if (slot) { posDestino = Number(slot.dataset.pos); const a = $('#r-archivo', c); a.value = ''; a.click(); return; }
+    if (slot) { if (analizando) return; posDestino = Number(slot.dataset.pos); const a = $('#r-archivo', c); a.value = ''; a.click(); return; }
     const desc = e.target.closest('[data-descartar-foto]');
-    if (desc) { const pos = desc.dataset.descartarFoto; URL.revokeObjectURL(vistas[pos]); delete vistas[pos]; delete fotosNuevas[pos]; $('#r-fotos', c).innerHTML = fotosHTML(); return; }
+    if (desc) { if (analizando) return; const pos = desc.dataset.descartarFoto; URL.revokeObjectURL(vistas[pos]); delete vistas[pos]; delete fotosNuevas[pos]; $('#r-fotos', c).innerHTML = fotosHTML(); revisarCambioFotos(); return; }
     const quitar = e.target.closest('[data-quitar-foto]');
     if (quitar) { retirar.add(quitar.dataset.quitarFoto); $('#r-fotos', c).innerHTML = fotosHTML(); return; }
     const deshacer = e.target.closest('[data-deshacer-quitar]');
     if (deshacer) { retirar.delete(deshacer.dataset.deshacerQuitar); $('#r-fotos', c).innerHTML = fotosHTML(); return; }
     const qp = e.target.closest('[data-quitar-pais]');
-    if (qp) { leerFormulario(); valores.paises = valores.paises.filter((x) => x !== Number(qp.dataset.quitarPais)); pintar(); return; }
+    if (qp) { leerFormulario(); valores.paises = valores.paises.filter((x) => x !== Number(qp.dataset.quitarPais)); ia = IA.alCambiarCampo(ia, 'paises', valores.paises); pintar(); return; }
     if (e.target.closest('[data-precios-ficha]') && ficha) { dialogoPrecios(ficha.id); return; }
     if (e.target.closest('[data-recargar-ficha]') && ficha) {
-      if (!confirm('Se descartarán los cambios que no se guardaron y se mostrará la versión vigente. ¿Continuar?')) return;
-      try { aplicarFicha(await api.obtenerPieza(ficha.id)); aviso = { tipo: 'ok', texto: 'Ficha recargada con la versión vigente.' }; errores = {}; pintar(); }
-      catch (err) { toast(textoError(err), 'error'); }
+      if (!confirm('Se mostrará la versión vigente de la ficha. Los cambios escritos que no se guardaron se descartarán; tus decisiones sobre las sugerencias de la IA se conservan. ¿Continuar?')) return;
+      try {
+        aplicarFicha(await api.obtenerPieza(ficha.id));
+        if (ia.detalle?.solicitud?.id) {
+          try { const d = await api.obtenerAnalisisIA(ficha.id, ia.detalle.solicitud.id); ia = { ...ia, detalle: d }; ({ valores, ia } = IA.reaplicar(fichaAValores(ficha), ia)); } catch { /* se conserva el detalle anterior */ }
+        }
+        aviso = { tipo: 'ok', texto: 'Ficha recargada con la versión vigente.' }; errores = {}; pintar();
+      } catch (err) { toast(textoError(err), 'error'); }
       return;
     }
-    const ac = e.target.closest('[data-ia-aceptar]'), de = e.target.closest('[data-ia-descartar]');
-    if (ac) { const k = ac.dataset.iaAceptar; const { [k]: _, ...resto } = sugeridos; sugeridos = resto; leerFormulario(); pintar(); }
-    if (de) { leerFormulario(); ({ valores, sugeridos } = descartarSugerencia(valores, sugeridos, de.dataset.iaDescartar)); pintar(); }
+    // Catalogación asistida
+    if (e.target.closest('[data-ia-analizar]')) { analizar(false); return; }
+    if (e.target.closest('[data-ia-forzar]')) {
+      if (confirm('Se hará una consulta NUEVA a la IA con las fotos actuales (tiene costo). ¿Continuar?')) analizar(true);
+      return;
+    }
+    if (e.target.closest('[data-ia-cancelar]')) { controlAnalisis?.abort(); return; }
+    if (e.target.closest('[data-ia-elegir-fotos]')) { const a = $('#r-archivo-ia', c); a.value = ''; a.click(); return; }
+    if (e.target.closest('[data-ia-basicas]')) {
+      leerFormulario();
+      const r = IA.confirmarBasicas(ia, valores, valores.tipo);
+      ia = r.ia;
+      toast(`${r.confirmadas} ${r.confirmadas === 1 ? 'sugerencia confirmada' : 'sugerencias confirmadas'}. Se guardarán con «Guardar borrador».`);
+      refrescarIA();
+      return;
+    }
+    const bConf = e.target.closest('[data-ia-confirmar]');
+    if (bConf) {
+      e.preventDefault();
+      leerFormulario();
+      const s = (ia.detalle?.sugerencias ?? []).find((x) => x.id === bConf.dataset.iaConfirmar);
+      const r = IA.confirmar(ia, bConf.dataset.iaConfirmar, s ? valores[s.campo] : '');
+      if (r.error) { toast(r.error, 'error'); return; }
+      ia = r.ia; refrescarIA();
+      $(`[data-ia-slot="${CSS.escape(s.campo)}"] .ia-circulo`, c)?.focus();
+      return;
+    }
+    const bRet = e.target.closest('[data-ia-retirar]');
+    if (bRet) { e.preventDefault(); leerFormulario(); ia = IA.retirar(ia, bRet.dataset.iaRetirar); refrescarIA(); return; }
+    const bDesc = e.target.closest('[data-ia-descartar]');
+    if (bDesc) { e.preventDefault(); leerFormulario(); ({ ia, valores } = IA.descartar(ia, bDesc.dataset.iaDescartar, valores)); pintarConservandoFoco(); return; }
+    const bUsar = e.target.closest('[data-ia-usar]');
+    if (bUsar) {
+      e.preventDefault();
+      leerFormulario();
+      const s = (ia.detalle?.sugerencias ?? []).find((x) => x.id === bUsar.dataset.iaUsar);
+      if (!s) return;
+      const actual = valores[s.campo];
+      let autorizado = false;
+      if (!IA.vacio(actual) && !IA.mismoValor(actual, s.valorSugerido)) {
+        const opciones = { catalogos, tipo: valores.tipo };
+        if (!confirm(`«${IA.etiquetaCampo(s.campo, valores.tipo)}» ya tiene «${IA.textoValor(s.campo, actual, opciones)}». ¿Reemplazarlo por «${IA.textoValor(s.campo, s.valorSugerido, opciones)}»?`)) return;
+        autorizado = true;
+      }
+      ({ ia, valores } = IA.usar(ia, s.id, valores, { autorizado }));
+      pintarConservandoFoco();
+      $(`[data-ia-slot="${CSS.escape(s.campo)}"] .ia-circulo`, c)?.focus();
+    }
   });
   // Las URLs firmadas vencen: si una foto deja de cargar, se pide la ficha otra vez (una vez cada 30 s).
   c.addEventListener('error', async (e) => {
@@ -478,19 +786,12 @@ export async function vistaFormularioReal(c, ctx, id) {
     setTimeout(() => { renovandoUrls = false; }, 30000);
   }, true);
 
-  /**
-   * Punto de integración para la catalogación asistida (fase siguiente):
-   * aplica sugerencias estructuradas al MISMO formulario, marcándolas para
-   * aceptarlas o descartarlas, y se guardan por el flujo manual de siempre.
-   */
-  ctx.aplicarSugerenciasFicha = (sugerencias) => {
-    leerFormulario();
-    const r = fusionarSugerencias(valores, sugerencias, catalogos);
-    valores = r.valores; sugeridos = { ...sugeridos, ...r.sugeridos };
-    pintar();
-    return r;
+  return () => {
+    vigente = false;
+    controlAnalisis?.abort();
+    for (const u of Object.values(vistas)) URL.revokeObjectURL(u);
+    if (borradorAutomatico && !salidaDecidida && ficha?.estado === 'BORRADOR') toast('El borrador creado para el análisis con IA se conservó en el inventario.');
   };
-  return () => { for (const u of Object.values(vistas)) URL.revokeObjectURL(u); delete ctx.aplicarSugerenciasFicha; };
 }
 
 function hoyISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }

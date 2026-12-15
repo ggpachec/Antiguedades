@@ -68,7 +68,8 @@ const esFormData = (v) => typeof FormData !== 'undefined' && v instanceof FormDa
  * @param alExpirarSesion  se llama ante un 401 fuera de /sesion (sesión vencida o cerrada en otro lugar)
  */
 export function crearClienteHttp({ base, fetch: fetchImpl = (...a) => globalThis.fetch(...a), tiempoEsperaMs = 20000, alExpirarSesion = null } = {}) {
-  async function pedir(metodo, ruta, { cuerpo, consulta, senal } = {}) {
+  /** `tiempoMs` sustituye el tiempo de espera general en una petición larga (análisis con IA). */
+  async function pedir(metodo, ruta, { cuerpo, consulta, senal, tiempoMs = tiempoEsperaMs } = {}) {
     if (!base) throw new ErrorApi(0, MENSAJES_HTTP.sinConfiguracion, { tipo: 'conexion' });
     const query = consulta ? qs(consulta) : '';
     const url = `${base}${ruta}${query ? `?${query}` : ''}`;
@@ -82,7 +83,7 @@ export function crearClienteHttp({ base, fetch: fetchImpl = (...a) => globalThis
     // Tiempo de espera + cancelación externa (búsquedas que quedaron viejas).
     const control = new AbortController();
     let porTiempo = false;
-    const temporizador = setTimeout(() => { porTiempo = true; control.abort(); }, tiempoEsperaMs);
+    const temporizador = setTimeout(() => { porTiempo = true; control.abort(); }, tiempoMs);
     const alCancelar = () => control.abort();
     if (senal) { if (senal.aborted) control.abort(); else senal.addEventListener('abort', alCancelar, { once: true }); }
 

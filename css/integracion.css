@@ -43,8 +43,47 @@
 .foto-real .btn-txt { justify-self: start; padding: 0; font-size: 12.5px; border: 0; cursor: pointer; }
 .foto-slot.con-error { border-color: var(--rojo); }
 
-/* Valores sugeridos por IA (preparación para la catalogación asistida) */
+/* Valores sugeridos por IA (fase 7C): relleno visual SIN confirmar */
 .campo.sugerido-ia input, .campo.sugerido-ia select, .campo.sugerido-ia textarea { background: #eef3fb; border-color: #9fb6d9; }
+
+/* Catalogación asistida (fase 7C): indicador pequeño bajo el campo.
+   El estado se comunica con texto y símbolo, no solo con color. */
+.ia-ranura:empty { display: none; }
+.ia-marca { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; font-weight: 500; color: var(--tenue); line-height: 1.35; }
+.ia-marca .ia-texto { font-weight: 600; }
+.ia-sugerido .ia-texto { color: #2f4f7a; }
+.ia-verificar .ia-texto, .ia-modificado .ia-texto, .ia-desactualizado .ia-texto { color: var(--ambar); }
+.ia-revisado .ia-texto, .ia-corregido .ia-texto { color: var(--ok); }
+.ia-descartado .ia-texto, .ia-sinCatalogo .ia-texto { color: var(--tenue); font-weight: 500; }
+.ia-propuesta { font-weight: 600; color: var(--ink); }
+.ia-detalle { flex-basis: 100%; font-weight: 400; }
+.ia-circulo { width: 20px; height: 20px; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid currentColor; background: #fff; color: var(--verde); font: 700 12px/1 var(--sans); display: inline-grid; place-items: center; cursor: pointer; flex: none; }
+.ia-circulo[aria-checked="true"] { background: var(--ok); border-color: var(--ok); color: #fff; }
+.ia-circulo:disabled { cursor: default; opacity: 1; }
+.ia-circulo:focus-visible, .ia-accion:focus-visible, .ia-info summary:focus-visible { outline: 2px solid var(--oro-osc); outline-offset: 2px; }
+.ia-accion { background: none; border: 0; padding: 2px 4px; min-height: 0; font: 600 12.5px var(--sans); color: var(--verde); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ia-quitar { text-decoration: none; font-size: 13px; color: var(--tenue); }
+.ia-info { display: contents; }
+.ia-info summary { list-style: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--tenue); display: inline-grid; place-items: center; font: italic 700 11px/1 Georgia, serif; color: var(--tenue); cursor: pointer; }
+.ia-info summary::-webkit-details-marker { display: none; }
+.ia-info-cuerpo { flex-basis: 100%; background: #fff; border: 1px solid var(--linea); border-radius: 6px; padding: 8px 10px; font-weight: 400; color: var(--ink); }
+
+/* Panel «Catalogación asistida» (mismo lugar y colores del diseño) */
+.panel-ia h3 { margin-top: 0; }
+.panel-ia .ia-panel-texto { font-size: 13.5px; margin: 0 0 10px; }
+.panel-ia .ia-pequeno { font-size: 12.5px; margin-top: 6px; }
+.panel-ia .ia-panel-nota { margin: 0 0 10px; }
+.panel-ia .fila-botones { margin-bottom: 10px; }
+.panel-ia .btn-txt { border: 0; cursor: pointer; font-size: 13px; padding: 0; }
+.ia-resultado { border-top: 1px solid rgb(148 118 58 / .25); padding-top: 12px; margin-top: 4px; }
+.ia-avisos { font-size: 13px; margin: 0 0 10px; }
+.ia-avisos summary { cursor: pointer; font-weight: 600; }
+.ia-avisos ul { margin: 6px 0 0; padding-left: 18px; }
+.ia-progreso { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; margin: 0 0 10px; }
+.ia-giro { width: 18px; height: 18px; border-radius: 50%; border: 3px solid rgb(16 48 42 / .2); border-top-color: var(--verde); animation: ia-giro .9s linear infinite; flex: none; }
+@keyframes ia-giro { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ia-giro { animation: none; border-top-color: rgb(16 48 42 / .2); } }
+.foto-slot[aria-disabled="true"] { opacity: .6; cursor: progress; }
 
 /* Publicaciones: pestañas, selección múltiple */
 .tabs-pub { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--linea); margin: 14px 0; }

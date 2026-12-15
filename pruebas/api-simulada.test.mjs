@@ -56,4 +56,11 @@ describe('modo simulado (demostración)', () => {
     await assert.rejects(api.catalogosAdmin(), /modo real/);
     await assert.rejects(api.listarInventarioPagina({}), /modo real/);
   });
+  test('7C: la catalogación con IA del formulario real no existe en la demostración (sin sugerencias inventadas)', async () => {
+    await assert.rejects(api.estadoCatalogacionIA(), /modo real/);
+    await assert.rejects(api.analizarFotosIA('x', 1, []), /modo real/);
+    await assert.rejects(api.listarAnalisisIA('x'), /modo real/);
+    await assert.rejects(api.obtenerAnalisisIA('x', 'y'), /modo real/);
+    await assert.rejects(api.decidirSugerenciasIA('x', 'y', 1, []), /modo real/);
+  });
 });

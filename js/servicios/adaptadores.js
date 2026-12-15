@@ -224,6 +224,9 @@ function valorContrato(k, x) {
   return String(x).trim();
 }
 
+/** Valor de un campo del formulario en el formato del contrato (decisiones corregidas de la IA). */
+export const valorCampoContrato = (k, x) => valorContrato(k, x);
+
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**

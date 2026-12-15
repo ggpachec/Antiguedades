@@ -3,7 +3,7 @@
  *
  * Solo se conectan endpoints que EXISTEN en el backend. Las funciones del
  * prototipo que aún no tienen backend (clientes, favoritos, solicitudes,
- * importación, catalogación con IA, diapositivas, sala virtual) NO hacen
+ * importación, diapositivas, sala virtual) NO hacen
  * peticiones: lanzan ErrorPendiente para que la interfaz lo indique, sin
  * datos simulados y sin fingir éxito.
  *
@@ -151,13 +151,47 @@ export const publicar = (idPieza, { nombre } = {}) => pedir('POST', '/admin/publ
 export const pausarPublicacion = (idPieza) => pedir('POST', `/admin/publicaciones/${id(idPieza)}/pausar`, { cuerpo: {} });
 export const reactivarPublicacion = (idPieza) => pedir('POST', `/admin/publicaciones/${id(idPieza)}/reactivar`, { cuerpo: {} });
 
+/* --------------------- Catalogación asistida con IA (fase 7C) --------------------- */
+/**
+ * Tiempo de espera del análisis: Gemini puede tardar (con los reintentos del
+ * servidor) bastante más que una petición normal. Si el navegador deja de
+ * esperar, el servidor termina igual y un nuevo intento con las mismas fotos
+ * reutiliza el resultado sin otra consulta.
+ */
+export const TIEMPO_ANALISIS_IA_MS = 150000;
+/** GET /api/admin/catalogacion-ia/estado — disponibilidad y límites; no crea nada. */
+export const estadoCatalogacionIA = () => pedir('GET', '/admin/catalogacion-ia/estado');
+/**
+ * POST /api/admin/piezas/:id/sugerencias-ia (multipart): `archivos` es una
+ * lista de 1 a 3 File (anverso primero), enviados como foto1..foto3, con la
+ * versión vigente. `forzar` solo se envía cuando se pide una consulta nueva.
+ */
+export function analizarFotosIA(idPieza, version, archivos, { forzar = false, senal } = {}) {
+  const fd = new FormData();
+  (archivos ?? []).slice(0, 3).forEach((archivo, i) => fd.append(`foto${i + 1}`, archivo));
+  fd.append('version', String(version));
+  if (forzar) fd.append('forzar', 'true');
+  return pedir('POST', `/admin/piezas/${id(idPieza)}/sugerencias-ia`, { cuerpo: fd, senal, tiempoMs: TIEMPO_ANALISIS_IA_MS });
+}
+/** GET /api/admin/piezas/:id/sugerencias-ia — análisis anteriores de la ficha (más recientes primero). */
+export const listarAnalisisIA = (idPieza) => pedir('GET', `/admin/piezas/${id(idPieza)}/sugerencias-ia`);
+/** GET /api/admin/piezas/:id/sugerencias-ia/:idSolicitud — detalle con sugerencias y decisiones. */
+export const obtenerAnalisisIA = (idPieza, idSolicitud) => pedir('GET', `/admin/piezas/${id(idPieza)}/sugerencias-ia/${id(idSolicitud)}`);
+/**
+ * POST …/sugerencias-ia/:idSolicitud/decisiones — { version, decisiones } en
+ * una sola transacción con la ficha. Devuelve el detalle actualizado + `ficha`.
+ */
+export const decidirSugerenciasIA = (idPieza, idSolicitud, version, decisiones) =>
+  pedir('POST', `/admin/piezas/${id(idPieza)}/sugerencias-ia/${id(idSolicitud)}/decisiones`, { cuerpo: { version, decisiones } });
+
 /* --------------------- Sin backend todavía (pendientes) --------------------- */
 export const listarInventario = pendiente('Listado completo del inventario');
 export const listarPublicaciones = pendiente('Listado de publicaciones del prototipo');
 export const listarSolicitudes = pendiente('Solicitudes de clientes');
 export const cambiarEstadoSolicitud = pendiente('Solicitudes de clientes');
 export const importarFichas = pendiente('Importación desde Excel');
-export const sugerirAtributos = pendiente('Catalogación con IA');
+/** Firma del prototipo (análisis simulado por tipo). En el modo real se usan las funciones de arriba. */
+export const sugerirAtributos = pendiente('Catalogación con IA del prototipo');
 export const listarDiapositivas = pendiente('Diapositivas de la página de inicio');
 export const obtenerDiapositiva = pendiente('Diapositivas de la página de inicio');
 export const crearDiapositiva = pendiente('Diapositivas de la página de inicio');

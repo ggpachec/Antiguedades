@@ -129,8 +129,8 @@ export function validarDiapositiva(d) {
 /** Contenido institucional: el banner original del prototipo. */
 const BANNER_ORIGINAL = {
   intro: 'Patrimonio que se descubre',
-  titulo: 'Cada pieza,\nuna historia.',
-  mensaje: 'Monedas, billetes y medallas que conectan épocas. Explora la colección, gira cada pieza y aprende su historia en nuestra exhibición virtual.',
+  titulo: 'Cada pieza\ntiene su propia historia.',
+  mensaje: 'Monedas, billetes y medallas que conectan épocas. Explora la colección, gira cada pieza y recorre nuestra sala virtual.',
   recurso: { tipo: 'pieza', piezaId: 'mo-chl-1751-001' },
   animacion: 'giro',
   botones: [
