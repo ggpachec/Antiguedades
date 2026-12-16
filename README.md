@@ -162,10 +162,11 @@ recuperación de contraseña (se indica en el formulario).
 | Publicaciones | **Conectado** | Filtros, búsqueda `q`, publicar, pausar, reactivar, selección múltiple y pausa en lote. |
 | Papelera | **Conectado** | Enviar a la papelera desde el inventario, listar, buscar, restaurar, eliminar definitivamente (individual, en lote y «Vaciar papelera»). La eliminación definitiva responde 501 hasta que se aplique `database/003_papelera.sql` en el backend; la interfaz lo dice sin fingir éxito. |
 | Registro de clientes, recuperación, cuenta, favoritos, solicitudes, «Avísame» | Pendiente | Avisos «pendiente», sin peticiones. |
-| Diapositivas del inicio (administración), etiquetas, importación de Excel, solicitudes (administración) | Pendiente | Pantalla «pendiente» con enlace a la demostración. |
+| Carga masiva desde Excel (`#admin-importar`, `#admin-importar-<id>`) | **Conectado** | Fases 8A y 8B: `/api/admin/importaciones` (plantilla, subida, revisión paginada, correcciones, fotos, importación como borradores, cancelación) y su asistencia con IA (estado, análisis por lotes, sugerencias y decisiones). Ver «Carga masiva desde Excel». |
+| Diapositivas del inicio (administración), etiquetas, solicitudes (administración) | Pendiente | Pantalla «pendiente» con enlace a la demostración. |
 | Sala virtual | Pendiente en modo real | Sin cambios; en modo real muestra «pendiente» (el backend no tiene galería). En la demostración funciona igual que antes. |
 | Catalogación asistida con IA (formulario individual) | **Conectado** | Fase 7C: `/api/admin/catalogacion-ia/estado`, `/api/admin/piezas/:id/sugerencias-ia` (análisis, listado, detalle, decisiones). Gemini se usa solo desde el backend. |
-| Carga masiva con IA, promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
+| Promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
 
 ### Formulario real (`#admin-nueva`, `#admin-editar-<id>`)
 
@@ -365,6 +366,39 @@ el navegador.
 
 ---
 
+### Carga masiva desde Excel (fases 8A y 8B)
+
+Vista `js/vistas/importar-real.js` (lógica pura en `js/importacion/importacion-real.js`),
+con los estilos de siempre. La demostración conserva su propia sección simulada.
+
+- **Inicio**: subir el `.xlsx` (arrastrar o elegir), «Descargar plantilla» e
+  importaciones recientes con «Continuar». Cada importación tiene su dirección
+  (`#admin-importar-<id>`): recargar la página la recupera tal como quedó.
+- **Resumen**: filas listas, con errores, omitidas e importadas, fotos leídas,
+  vencimiento de las fotos temporales, archivo repetido y avisos.
+- **Tabla paginada (50)** con pestañas por estado y filtro por hoja; muestra
+  fotos, pieza, lo que faltará para aprobar, el estado de la IA y «Revisar».
+- **Detalle de la fila** (sin abrir ninguna ficha): fotos temporales, errores,
+  y una tabla campo por campo con el valor del Excel (y su celda), el valor que se
+  importará y su procedencia (del Excel, corregido por ti, sugerencia de IA
+  revisada, vacío decidido). Se corrige ahí mismo, se vuelve al valor del
+  Excel o se deja vacío; también se omite la fila o se descarta una foto.
+- **Asistencia con IA** (solo si el backend la ofrece): nunca se consulta al
+  subir. El panel indica cuántas filas la necesitan (con fotos / solo texto),
+  las completas que no se consultan, las insuficientes y las que se corrigen
+  antes. «Analizar con IA» pide confirmación con el número de filas y el costo
+  aproximado; se procesa por lotes, con barra de progreso y «Detener» (lo ya
+  analizado se conserva; no se lanzan consultas nuevas). Las fallidas se
+  reintentan seleccionándolas; no hay reintentos automáticos.
+- **Sugerencias** con los indicadores de 7C: Aceptar, Corregir, Retirar o
+  descartar (✕). Calidad y precio siempre piden una decisión explícita
+  («Verificar»); «Aceptar sugerencias básicas» no los incluye. Si el campo ya
+  tiene un valor, la sugerencia solo se muestra como aviso y no se puede aplicar.
+- **Importar como borradores** las filas seleccionadas, por lotes; las
+  sugerencias sin revisar no pasan a la ficha. Nada se aprueba ni se publica.
+- En modo real no hay respuestas simuladas: cualquier error del backend se
+  muestra tal cual.
+
 ## Seguridad en el frontend
 
 - Todo el texto dinámico pasa por `esc()`; las URLs de imagen pasan por
@@ -385,7 +419,7 @@ el navegador.
 cd ~/Desktop/Antiguedades && npm test
 ```
 
-Sin dependencias ni red: `node --test` con `fetch` falsos. 156 pruebas en
+Sin dependencias ni red: `node --test` con `fetch` falsos. 182 pruebas en
 `pruebas/`:
 
 - `entorno-http.test.mjs`: modo por defecto y `?modo=`, mismo nombre de host,
@@ -427,6 +461,12 @@ Sin dependencias ni red: `node --test` con `fetch` falsos. 156 pruebas en
   reintento sin duplicados, reapertura sin consultar a la IA.
 - `catalogacion-ia-http.test.mjs` (7C, modo real): estado, multipart,
   `forzar`, cancelación, errores, listado, detalle y decisiones.
+- `importacion-real.test.mjs` (8A/8B): contrato HTTP de la carga masiva
+  (plantilla como archivo, multipart, filas, correcciones, `sinFotos`,
+  `forzar`, decisiones, errores reales), procedencia de cada valor, diferencia
+  del formulario, filas que necesitan IA, costo, cola de análisis (lotes sin
+  duplicados, una a la vez, parada por límite, «Detener», error de red),
+  importación por lotes y estados de las sugerencias.
 
 Las del backend: `cd ~/Desktop/Antiguedades-backend && npm test`.
 
@@ -509,6 +549,29 @@ el mismo nombre de host y que `CORS_ORIGINS` tenga el origen exacto.
 
 ---
 
+## Prueba de la carga masiva desde Excel (fases 8A y 8B)
+
+Excel de prueba sin datos de clientes: `~/Desktop/Antiguedades-backend/test/fixtures/importacion-prueba.xlsx`
+(se regenera con `node scripts/crear-excel-prueba.js` en el backend). Requiere
+la migración `005_importacion_excel.sql` aplicada; analizar con IA consulta a
+Gemini (con costo) y requiere `GEMINI_API_KEY`.
+
+1. Backend (`npm run dev`) y frontend (`python3 -m http.server 5500 --bind 127.0.0.1`).
+2. `http://127.0.0.1:5500/?modo=real#admin-importar`, ingresa como encargado.
+3. Sube el Excel. Esperado: 7 filas, 6 listas, 1 con errores (fila 6, país
+   «Narnia»), 5 fotos. Panel de IA: 3 por analizar (2 con fotos, 1 solo con
+   texto), 2 completas, 1 sin datos suficientes, 1 por corregir.
+4. «Revisar» en la fila 6: cambia el país y guarda; pasa a «Lista».
+5. «Seleccionar las filas por analizar» → «Analizar con IA»: confirma el costo.
+   Las filas completas no se consultan.
+6. Abre una fila analizada: acepta, corrige o descarta sugerencias; calidad y
+   precio piden decisión. Escribe un valor a mano en un campo con sugerencia:
+   la sugerencia deja de poder aplicarse.
+7. Recarga la página: todo sigue igual (sugerencias pendientes incluidas).
+8. Selecciona algunas filas → «Importar como borradores». Revisa los
+   borradores en el inventario y envíalos a la papelera si eran de prueba.
+9. Sin IA (sin clave): el panel lo indica y la importación manual funciona.
+
 ## Prueba real de la catalogación con IA (fase 7C)
 
 Esta prueba **consulta a Gemini (con costo) y escribe en la base real**:
@@ -547,7 +610,11 @@ el panel dice «no está disponible» y la ficha se registra igual.
   misma fecha de ingreso de ejemplo, así que en la demostración todas son
   «Nuevo» durante 4 meses.
 - Diapositivas, galería de la sala, cuentas de clientes, favoritos,
-  solicitudes, Excel y promociones: pendientes de backend.
+  solicitudes y promociones: pendientes de backend.
+- Carga masiva: depende de `005_importacion_excel.sql` (no aplicado). Con
+  «Detener», la consulta que ya está en curso termina y se guarda (no se
+  aborta a medias); solo se evitan las siguientes; los posibles duplicados no se recalculan tras
+  corregir una fila.
 - Catalogación con IA: no hay referencias externas de precio (Numista,
   búsqueda); la cancelación del análisis no detiene la consulta ya enviada
   al servidor (si terminó, se reutiliza al reintentar con las mismas fotos).

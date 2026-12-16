@@ -2,7 +2,7 @@
  * Punto de entrada: armazón de la página, enrutador por hash y contexto compartido.
  * Rutas: #inicio #catalogo #monedas #billetes #medallas #pieza-<id> #sala #sala-<zona> #epoca-<id>
  *        #ingresar #registro #recuperar #cuenta
- *        #admin #admin-nueva #admin-editar-<id> #admin-importar #admin-publicaciones #admin-papelera
+ *        #admin #admin-nueva #admin-editar-<id> #admin-importar[-<id>] #admin-publicaciones #admin-papelera
  *        #admin-etiquetas[-<id>] #admin-solicitudes #admin-inicio[-nueva|-editar-<id>]
  * En una migración a React/Vue, cada ruta = una página y `ctx` = un store/contexto.
  *
@@ -22,6 +22,7 @@ import { enlaceMarca, activarLogo } from './ui/logo.js';
 import { esModoReal, cambiarModo, API_BASE } from './config/entorno.js';
 import { vistaPendiente, avisoPendiente } from './vistas/pendiente.js';
 import { vistaInventarioReal, vistaFormularioReal, vistaPublicacionesReal, MENU_ADMIN_REAL } from './vistas/admin-real.js';
+import { vistaImportarReal } from './vistas/importar-real.js';
 import { vistaPapelera } from './vistas/papelera.js';
 
 const REAL = esModoReal();
@@ -141,7 +142,7 @@ async function enrutar() {
   if (!esAdmin && modo !== 'publico') armazonPublico();
   pintarCabecera();
   document.querySelectorAll('[data-nav]').forEach(a => a.toggleAttribute('aria-current', false));
-  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') || h.startsWith('epoca-') ? 'sala' : h.startsWith('admin-exhibicion') ? 'admin-exhibicion' : h.startsWith('admin-editar') || h === 'admin-papelera' ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h}"]`);
+  const activo = document.querySelector(`[data-nav="${h.startsWith('sala') || h.startsWith('epoca-') ? 'sala' : h.startsWith('admin-exhibicion') ? 'admin-exhibicion' : h.startsWith('admin-editar') || h === 'admin-papelera' ? 'admin' : h.startsWith('admin-inicio') ? 'admin-inicio' : h.startsWith('admin-importar') ? 'admin-importar' : h}"]`);
   activo?.setAttribute('aria-current', 'page');
 
   try { limpiar?.(); } catch {}
@@ -212,7 +213,9 @@ async function rutaReal(c, h) {
   if ((m = h.match(/^admin-editar-(.+)$/))) { limpiar = await vistaFormularioReal(c, ctx, m[1]); return true; }
   if (h === 'admin-publicaciones') { limpiar = await vistaPublicacionesReal(c, ctx); return true; }
   if (h === 'admin-papelera') { limpiar = await vistaPapelera(c, ctx); return true; }
-  for (const clave of ['admin-importar', 'admin-etiquetas', 'admin-solicitudes', 'admin-inicio']) {
+  // Carga masiva desde Excel (fases 8A y 8B); la importación abierta va en la dirección para recuperarla al recargar.
+  if ((m = h.match(/^admin-importar(?:-(.+))?$/))) { limpiar = await vistaImportarReal(c, ctx, m[1] ?? null); return true; }
+  for (const clave of ['admin-etiquetas', 'admin-solicitudes', 'admin-inicio']) {
     if (h === clave || h.startsWith(clave + '-')) { vistaPendiente(c, clave, { volver: '#admin' }); return true; }
   }
   return false;

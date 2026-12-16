@@ -3,7 +3,7 @@
  *
  * Solo se conectan endpoints que EXISTEN en el backend. Las funciones del
  * prototipo que aún no tienen backend (clientes, favoritos, solicitudes,
- * importación, diapositivas, sala virtual) NO hacen
+ * diapositivas, sala virtual) NO hacen
  * peticiones: lanzan ErrorPendiente para que la interfaz lo indique, sin
  * datos simulados y sin fingir éxito.
  *
@@ -184,12 +184,58 @@ export const obtenerAnalisisIA = (idPieza, idSolicitud) => pedir('GET', `/admin/
 export const decidirSugerenciasIA = (idPieza, idSolicitud, version, decisiones) =>
   pedir('POST', `/admin/piezas/${id(idPieza)}/sugerencias-ia/${id(idSolicitud)}/decisiones`, { cuerpo: { version, decisiones } });
 
+/* --------------------- Carga masiva desde Excel (fases 8A y 8B) --------------------- */
+/** Preparar un archivo grande (lectura, fotos, catálogos) o analizar un lote con IA tarda más que una petición normal. */
+export const TIEMPO_IMPORTACION_MS = 180000;
+const IMP = '/admin/importaciones';
+/** GET …/plantilla → Blob .xlsx con los catálogos activos. */
+export const plantillaImportacion = () => pedir('GET', `${IMP}/plantilla`, { respuesta: 'blob' });
+/** POST … (multipart «archivo») → importación preparada: nada se crea en el inventario. */
+export function prepararImportacion(archivo, { senal } = {}) {
+  const fd = new FormData();
+  fd.append('archivo', archivo);
+  return pedir('POST', IMP, { cuerpo: fd, senal, tiempoMs: TIEMPO_IMPORTACION_MS });
+}
+export const listarImportaciones = (consulta = {}) => pedir('GET', IMP, { consulta });
+export const obtenerImportacion = (idImp) => pedir('GET', `${IMP}/${id(idImp)}`);
+/** GET …/:id/filas — paginado en el servidor ({ pagina, limite ≤ 200, estado, hoja }). */
+export const listarFilasImportacion = (idImp, consulta = {}, { senal } = {}) => pedir('GET', `${IMP}/${id(idImp)}/filas`, { consulta, senal });
+export const obtenerFilaImportacion = (idImp, idFila) => pedir('GET', `${IMP}/${id(idImp)}/filas/${id(idFila)}`);
+/** URLs firmadas (de corta duración) de las fotos temporales de una fila. */
+export const fotosFilaImportacion = (idImp, idFila) => pedir('GET', `${IMP}/${id(idImp)}/filas/${id(idFila)}/fotos`);
+/** PATCH …/filas/:idFila — { version, correcciones, descartarCorrecciones, omitir, descartarFotos }. */
+export const corregirFilaImportacion = (idImp, idFila, cuerpo) => pedir('PATCH', `${IMP}/${id(idImp)}/filas/${id(idFila)}`, { cuerpo });
+/**
+ * POST …/importaciones-de-filas — { filas: [ids] } → borradores (nunca aprueba ni publica).
+ * `sinFotos` solo cuando las fotos temporales ya vencieron y el encargado aceptó importar sin ellas.
+ */
+export const importarFilasImportacion = (idImp, filas, { sinFotos = false } = {}) =>
+  pedir('POST', `${IMP}/${id(idImp)}/importaciones-de-filas`, { cuerpo: sinFotos ? { filas, sinFotos: true } : { filas }, tiempoMs: TIEMPO_IMPORTACION_MS });
+export const cancelarImportacion = (idImp) => pedir('POST', `${IMP}/${id(idImp)}/cancelacion`, { cuerpo: {} });
+/** GET …/asistencia-ia — disponibilidad, límites, resumen y estimación. No consulta a la IA. */
+export const estadoAsistenciaImportacion = (idImp) => pedir('GET', `${IMP}/${id(idImp)}/asistencia-ia`);
+/**
+ * POST …/asistencia-ia — { filas (≤ lote), forzar? }. Si se cancela la
+ * petición, el servidor no empieza más filas; la consulta en curso termina y
+ * se guarda (se ve al recargar las filas).
+ */
+export function analizarFilasImportacion(idImp, filas, { forzar = false, senal } = {}) {
+  return pedir('POST', `${IMP}/${id(idImp)}/asistencia-ia`, { cuerpo: forzar ? { filas, forzar: true } : { filas }, senal, tiempoMs: TIEMPO_IMPORTACION_MS });
+}
+/** GET …/filas/:idFila/sugerencias-ia — último análisis (o el indicado) e historial. */
+export const sugerenciasFilaImportacion = (idImp, idFila, idSolicitud = null) =>
+  pedir('GET', `${IMP}/${id(idImp)}/filas/${id(idFila)}/sugerencias-ia`, { consulta: idSolicitud ? { solicitud: idSolicitud } : undefined });
+/** POST …/sugerencias-ia/:idSolicitud/decisiones — { version, decisiones } → { fila, analisis }. */
+export const decidirSugerenciasFila = (idImp, idFila, idSolicitud, version, decisiones) =>
+  pedir('POST', `${IMP}/${id(idImp)}/filas/${id(idFila)}/sugerencias-ia/${id(idSolicitud)}/decisiones`, { cuerpo: { version, decisiones } });
+
 /* --------------------- Sin backend todavía (pendientes) --------------------- */
 export const listarInventario = pendiente('Listado completo del inventario');
 export const listarPublicaciones = pendiente('Listado de publicaciones del prototipo');
 export const listarSolicitudes = pendiente('Solicitudes de clientes');
 export const cambiarEstadoSolicitud = pendiente('Solicitudes de clientes');
-export const importarFichas = pendiente('Importación desde Excel');
+/** Firma del prototipo (importación en el navegador). En el modo real se usan las funciones de «Carga masiva». */
+export const importarFichas = pendiente('Importación del prototipo');
 /** Firma del prototipo (análisis simulado por tipo). En el modo real se usan las funciones de arriba. */
 export const sugerirAtributos = pendiente('Catalogación con IA del prototipo');
 export const listarDiapositivas = pendiente('Diapositivas de la página de inicio');

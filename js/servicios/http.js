@@ -68,12 +68,15 @@ const esFormData = (v) => typeof FormData !== 'undefined' && v instanceof FormDa
  * @param alExpirarSesion  se llama ante un 401 fuera de /sesion (sesión vencida o cerrada en otro lugar)
  */
 export function crearClienteHttp({ base, fetch: fetchImpl = (...a) => globalThis.fetch(...a), tiempoEsperaMs = 20000, alExpirarSesion = null } = {}) {
-  /** `tiempoMs` sustituye el tiempo de espera general en una petición larga (análisis con IA). */
-  async function pedir(metodo, ruta, { cuerpo, consulta, senal, tiempoMs = tiempoEsperaMs } = {}) {
+  /**
+   * `tiempoMs` sustituye el tiempo de espera general en una petición larga (análisis con IA).
+   * `respuesta: 'blob'` devuelve el cuerpo como Blob (descarga de la plantilla .xlsx); los errores siguen siendo JSON.
+   */
+  async function pedir(metodo, ruta, { cuerpo, consulta, senal, tiempoMs = tiempoEsperaMs, respuesta = 'json' } = {}) {
     if (!base) throw new ErrorApi(0, MENSAJES_HTTP.sinConfiguracion, { tipo: 'conexion' });
     const query = consulta ? qs(consulta) : '';
     const url = `${base}${ruta}${query ? `?${query}` : ''}`;
-    const cabeceras = { Accept: 'application/json' };
+    const cabeceras = { Accept: respuesta === 'blob' ? '*/*' : 'application/json' };
     let body;
     if (cuerpo !== undefined) {
       if (esFormData(cuerpo)) body = cuerpo; // sin Content-Type: lo pone el navegador con el boundary
@@ -100,6 +103,7 @@ export function crearClienteHttp({ base, fetch: fetchImpl = (...a) => globalThis
     }
 
     if (r.status === 204) return null;
+    if (r.ok && respuesta === 'blob') return r.blob();
     let datos = null;
     const texto = await r.text().catch(() => '');
     if (texto) { try { datos = JSON.parse(texto); } catch { datos = null; } }

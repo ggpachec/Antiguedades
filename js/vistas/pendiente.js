@@ -10,7 +10,6 @@ export const PENDIENTES = {
   registro: ['Crear cuenta', 'El registro de clientes se habilitará en una fase posterior.'],
   recuperar: ['Recuperar contraseña', 'La recuperación de contraseña se habilitará en una fase posterior. Si eres el encargado, pide el cambio al administrador del sistema.'],
   cuenta: ['Mi cuenta', 'Favoritos, solicitudes y perfil de clientes se habilitarán en una fase posterior.'],
-  'admin-importar': ['Cargar desde Excel', 'La importación masiva con revisión asistida se implementará en una fase posterior.'],
   'admin-etiquetas': ['Etiquetas', 'La impresión de etiquetas aún no está conectada al inventario real.'],
   'admin-solicitudes': ['Solicitudes', 'Las solicitudes de clientes (información, avisos, compra de colecciones) se habilitarán en una fase posterior.'],
   'admin-inicio': ['Página de inicio', 'Las diapositivas todavía no se guardan en el backend. El inicio muestra el banner institucional con piezas publicadas reales. La configuración de diapositivas sigue disponible en el modo de demostración.'],
