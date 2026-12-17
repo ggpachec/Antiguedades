@@ -54,10 +54,11 @@ describe('modo real: selección y aislamiento', () => {
     await assert.rejects(api.listarPiezasPublicas({}), (e) => e.tipo === 'servidor');
   });
   test('funciones sin backend: aviso «pendiente» SIN hacer peticiones ni fingir éxito', async () => {
-    for (const f of ['registrarCliente', 'alternarFavorito', 'crearSolicitud', 'importarFichas', 'sugerirAtributos', 'listarGaleria', 'listarSolicitudes', 'crearDiapositiva']) {
+    // Fase 9: cuentas, favoritos, solicitudes y diapositivas ya tienen backend; siguen pendientes
+    // la recuperación por correo (sin servicio de envío), la sala virtual y las funciones del prototipo.
+    for (const f of ['solicitarRecuperacion', 'restablecerClave', 'importarFichas', 'sugerirAtributos', 'listarGaleria', 'listarInventario']) {
       await assert.rejects(api[f]({}), (e) => e.tipo === 'pendiente', f);
     }
-    assert.deepEqual(await api.listarDiapositivasPublicas(), []);
     assert.equal(llamadas.length, 0, 'ninguna petición (no hay 404 innecesarios)');
   });
 });

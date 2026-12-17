@@ -14,6 +14,8 @@ const TIPOS_SOLICITUD = {
   BUSCO_PIEZA: 'Busco una pieza', VENDER_COLECCION: 'Evaluación de colección',
 };
 const ESTADOS = { PENDIENTE: 'Pendiente', ATENDIDA: 'Atendida', CERRADA: 'Cerrada' };
+/** Mínimo de la contraseña: el backend exige 15 caracteres (frases de contraseña); la demostración, 8. */
+const MIN_CLAVE = esModoReal() ? 15 : 8;
 
 function mostrarErrores(form, err) {
   $$('.campo', form).forEach(c => { c.classList.remove('con-error'); c.querySelector('.error')?.remove(); });
@@ -31,8 +33,8 @@ export function formIngreso(volver = '#cuenta') {
     <p class="error" id="err-ingreso" role="alert" style="color:var(--rojo);font-weight:600;margin:0" hidden></p>
     <button class="btn btn-pri">Ingresar</button>
     ${esModoReal()
-      // Modo real: sin registro público ni recuperación todavía, y sin credenciales de demostración.
-      ? '<p class="tenue" style="font-size:13.5px;margin:0">El registro de clientes y la recuperación de contraseña se habilitarán en una fase posterior.</p>'
+      // Modo real (fase 9): registro de clientes con el backend; sin credenciales de demostración.
+      ? '<p class="tenue" style="font-size:13.5px;margin:0"><a href="#recuperar">¿Olvidaste tu contraseña?</a> · <a href="#registro">Crear cuenta</a></p>'
       : `<p class="tenue" style="font-size:13.5px;margin:0"><a href="#recuperar">¿Olvidaste tu contraseña?</a> · <a href="#registro">Crear cuenta</a></p>
     <p class="nota nota-info" style="margin:0">Demo: cliente@ejemplo.com · encargado@decoleccion.ec — clave <strong>demo1234</strong></p>`}
     <input type="hidden" name="volver" value="${esc(volver)}"></form>`;
@@ -74,7 +76,7 @@ export async function vistaRegistro(c, ctx) {
       <label class="campo ancho">Nombre<input name="nombre" autocomplete="name" required></label>
       <label class="campo">Correo<input name="email" type="email" autocomplete="email" required></label>
       <label class="campo">Celular (opcional)<input name="celular" type="tel" autocomplete="tel" placeholder="0991234567"></label>
-      <label class="campo ancho">Contraseña<input name="clave" type="password" autocomplete="new-password" minlength="8" required><span class="ayuda">Mínimo 8 caracteres.</span></label>
+      <label class="campo ancho">Contraseña<input name="clave" type="password" autocomplete="new-password" minlength="${MIN_CLAVE}" required><span class="ayuda">Mínimo ${MIN_CLAVE} caracteres${MIN_CLAVE > 8 ? '. Puedes usar una frase con espacios.' : '.'}</span></label>
       <fieldset class="ancho" style="border:1px solid var(--linea);border-radius:8px;padding:12px 14px"><legend style="font-weight:700;font-size:13px;padding:0 6px">¿Qué coleccionas?</legend>
         <div class="casillas">${PREFERENCIAS.map(p => `<label><input type="checkbox" name="preferencias" value="${esc(p)}">${esc(p)}</label>`).join('')}</div></fieldset>
       <label class="ancho" style="display:flex;gap:10px;align-items:start;font-size:14px"><input type="checkbox" name="avisosNovedades" style="width:18px;height:18px;min-height:0;margin-top:2px">Quiero recibir novedades según lo que colecciono (puedes cambiarlo cuando quieras).</label>
@@ -155,13 +157,35 @@ export async function vistaCuenta(c, ctx) {
       <fieldset class="ancho" style="border:1px solid var(--linea);border-radius:8px;padding:12px 14px"><legend style="font-weight:700;font-size:13px;padding:0 6px">Preferencias de coleccionismo</legend>
       <div class="casillas">${PREFERENCIAS.map(p => `<label><input type="checkbox" name="preferencias" value="${esc(p)}" ${u.preferencias?.includes(p) ? 'checked' : ''}>${esc(p)}</label>`).join('')}</div></fieldset>
       <label class="ancho" style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" name="avisosNovedades" ${u.avisosNovedades ? 'checked' : ''} style="width:18px;height:18px;min-height:0">Recibir novedades según mis preferencias</label>
-      <div class="ancho fila-botones"><button class="btn btn-pri">Guardar cambios</button><a class="btn btn-txt" href="#recuperar">Cambiar contraseña</a></div></form>`;
+      <div class="ancho fila-botones"><button class="btn btn-pri">Guardar cambios</button><a class="btn btn-txt" href="#recuperar" id="cambiar-clave">Cambiar contraseña</a></div></form>`;
     $('#f-perfil', c).onsubmit = async (e) => {
       e.preventDefault(); const fd = new FormData(e.target);
-      await api.actualizarPerfil({ nombre: fd.get('nombre'), celular: fd.get('celular'), preferencias: fd.getAll('preferencias'), avisosNovedades: fd.has('avisosNovedades') });
-      await ctx.refrescarUsuario(); toast('Perfil actualizado');
+      try {
+        await api.actualizarPerfil({ nombre: fd.get('nombre'), celular: fd.get('celular'), preferencias: fd.getAll('preferencias'), avisosNovedades: fd.has('avisosNovedades') });
+        await ctx.refrescarUsuario(); toast('Perfil actualizado'); mostrarErrores(e.target, null);
+      } catch (err) { toast(err.message, 'error'); mostrarErrores(e.target, err); }
     };
+    // Modo real: cambio con la contraseña actual (la recuperación por correo sigue pendiente).
+    if (esModoReal()) $('#cambiar-clave', c).onclick = (e) => { e.preventDefault(); dialogoCambiarClave(); };
   }
+}
+
+/** Modo real: cambiar la contraseña conociendo la actual. Cierra las demás sesiones abiertas. */
+function dialogoCambiarClave() {
+  const d = dialogo('Cambiar contraseña', `<form class="lista" id="f-clave" novalidate>
+    <label class="campo">Contraseña actual<input name="claveActual" type="password" autocomplete="current-password" required></label>
+    <label class="campo">Nueva contraseña<input name="claveNueva" type="password" autocomplete="new-password" minlength="${MIN_CLAVE}" required><span class="ayuda">Mínimo ${MIN_CLAVE} caracteres. Se cerrarán tus otras sesiones abiertas.</span></label>
+    <div class="fila-botones"><button class="btn btn-pri">Cambiar contraseña</button><button type="button" class="btn btn-sec" data-cerrar>Cancelar</button></div></form>`, { ancho: 460 });
+  const f = $('#f-clave', d);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    const boton = f.querySelector('button');
+    boton.disabled = true;
+    try { await api.cambiarClave(fd.get('claveActual'), fd.get('claveNueva')); d.close(); toast('Contraseña actualizada'); }
+    catch (err) { toast(err.message, 'error'); mostrarErrores(f, err); }
+    finally { boton.disabled = false; f.querySelectorAll('input[type="password"]').forEach((i) => { i.value = ''; }); }
+  };
 }
 
 /** Diálogo de solicitud (información, aviso, busco pieza, vender colección). */
@@ -169,13 +193,15 @@ export function dialogoSolicitud(ctx, { tipo, pieza = null, alTerminar }) {
   const titulo = TIPOS_SOLICITUD[tipo];
   const ayuda = { INFORMACION: '¿Qué te gustaría saber de esta pieza?', AVISAR_DISPONIBLE: 'Opcional: algún detalle que quieras que tengamos en cuenta.', BUSCO_PIEZA: 'Describe la pieza: país, denominación, año, calidad, presupuesto…', VENDER_COLECCION: 'Describe tu colección: tipo de piezas, cantidad aproximada, países, años. Luego te pediremos fotos.' }[tipo];
   const d = dialogo(titulo, `<form class="lista" id="f-sol">
-    ${pieza ? `<div class="fila-lista"><img src="${esc(imagenPrincipal(pieza))}" alt=""><div><strong>${esc(R.tituloPieza(pieza))}</strong><br><span class="tenue" style="font-size:13px">${esc(pieza.codigo)}</span></div></div>` : ''}
+    ${pieza ? `<div class="fila-lista"><img src="${esc(imagenPrincipal(pieza))}" alt=""><div><strong>${esc(R.tituloPieza(pieza))}</strong>${pieza.codigo ? `<br><span class="tenue" style="font-size:13px">${esc(pieza.codigo)}</span>` : ''}</div></div>` : ''}
     <label class="campo">Mensaje<textarea name="mensaje" maxlength="1000" placeholder="${esc(ayuda)}"></textarea></label>
     <p class="tenue" style="font-size:13px;margin:0">Te responderemos al correo ${esc(ctx.usuario.email)}${ctx.usuario.celular ? ' o al ' + esc(ctx.usuario.celular) : ''}.</p>
     <div class="fila-botones"><button class="btn btn-pri">Enviar solicitud</button><button type="button" class="btn btn-sec" data-cerrar>Cancelar</button></div></form>`);
   $('#f-sol', d).onsubmit = async (e) => {
     e.preventDefault();
+    const boton = e.target.querySelector('button');
+    boton.disabled = true;
     try { await api.crearSolicitud({ piezaId: pieza?.id ?? null, tipo, mensaje: new FormData(e.target).get('mensaje') }); d.close(); toast('Solicitud enviada. Te contactaremos pronto.'); alTerminar?.(); }
-    catch (err) { toast(err.message, 'error'); }
+    catch (err) { toast(err.message, 'error'); mostrarErrores(e.target, err); boton.disabled = false; }
   };
 }

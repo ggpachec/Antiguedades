@@ -44,6 +44,8 @@ const ID_PIEZA = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const DATA_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 const RUTA_RECURSO = /^assets\/[\w\-./]+\.(jpe?g|png|webp|svg)$/i;
+/** Modo real: imagen ya guardada en el servidor (URL firmada temporal); al editar no se vuelve a enviar. */
+const URL_GUARDADA = /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/;
 
 export const esIdPieza = (id) => ID_PIEZA.test(String(id ?? ''));
 
@@ -113,7 +115,7 @@ export function validarDiapositiva(d) {
   if (d.recurso.tipo === 'imagen') {
     const src = d.recurso.src;
     if (!src) e.recurso = 'Carga una imagen.';
-    else if (!(DATA_URL.test(src) || RUTA_RECURSO.test(src))) e.recurso = 'La imagen no tiene un formato válido (JPG, PNG o WebP).';
+    else if (!(DATA_URL.test(src) || RUTA_RECURSO.test(src) || URL_GUARDADA.test(src))) e.recurso = 'La imagen no tiene un formato válido (JPG, PNG o WebP).';
     else if (src.length > IMAGEN_DIAPOSITIVA.caracteresMax) e.recurso = 'La imagen es demasiado pesada para guardarse. Usa una de menor tamaño.';
   }
   d.botones.forEach((b, i) => {

@@ -114,9 +114,19 @@ export const listarFilasImportacion = soloReal('listarFilasImportacion');
 export const obtenerFilaImportacion = soloReal('obtenerFilaImportacion');
 export const fotosFilaImportacion = soloReal('fotosFilaImportacion');
 export const corregirFilaImportacion = soloReal('corregirFilaImportacion');
+export const corregirTipoPieza = soloReal('corregirTipoPieza');
 export const importarFilasImportacion = soloReal('importarFilasImportacion');
 export const cancelarImportacion = soloReal('cancelarImportacion');
 export const estadoAsistenciaImportacion = soloReal('estadoAsistenciaImportacion');
 export const analizarFilasImportacion = soloReal('analizarFilasImportacion');
 export const sugerenciasFilaImportacion = soloReal('sugerenciasFilaImportacion');
 export const decidirSugerenciasFila = soloReal('decidirSugerenciasFila');
+// Solo modo real (fase 9): cambio de contraseña, promociones individuales y etiquetas desde fichas aprobadas.
+// La demostración conserva su diálogo de publicación con descuento y su impresión de etiquetas.
+export const cambiarClave = soloReal('cambiarClave');
+export const listarSolicitudesPagina = soloReal('listarSolicitudesPagina');
+export const listarPromociones = soloReal('listarPromociones');
+export const crearPromocion = soloReal('crearPromocion');
+export const editarPromocion = soloReal('editarPromocion');
+export const retirarPromocion = soloReal('retirarPromocion');
+export const datosEtiquetas = soloReal('datosEtiquetas');

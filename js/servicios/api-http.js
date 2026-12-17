@@ -2,17 +2,20 @@
  * API REAL (fase 6B): backend De Colección (Node + PostgreSQL + Supabase Storage).
  *
  * Solo se conectan endpoints que EXISTEN en el backend. Las funciones del
- * prototipo que aún no tienen backend (clientes, favoritos, solicitudes,
- * diapositivas, sala virtual) NO hacen
- * peticiones: lanzan ErrorPendiente para que la interfaz lo indique, sin
- * datos simulados y sin fingir éxito.
+ * prototipo que aún no tienen backend (recuperación de contraseña por correo,
+ * sala virtual) NO hacen peticiones: lanzan ErrorPendiente para que la
+ * interfaz lo indique, sin datos simulados y sin fingir éxito.
+ * Fase 9: cuentas de clientes, favoritos, vistos, solicitudes, página de
+ * inicio, promociones y etiquetas.
  *
  * La sesión viaja en la cookie HttpOnly del backend (credentials: 'include').
  * Este módulo no guarda nada en localStorage ni sessionStorage.
  */
 import { API_BASE, CONFIG } from '../config/entorno.js';
 import { crearClienteHttp, ErrorApi } from './http.js';
-import { piezaPublica, parametrosCatalogo, paginaCatalogo } from './adaptadores.js';
+import {
+  piezaPublica, parametrosCatalogo, paginaCatalogo, usuarioVista, preferenciasACodigos, diapositivaPublica, diapositivaAdmin, favoritoVista,
+} from './adaptadores.js';
 
 export { ErrorApi };
 
@@ -53,31 +56,88 @@ export async function paisesPublicados() {
   return Array.isArray(r) ? r.filter((x) => Array.isArray(x) && x.length === 2).map(([c, n]) => [String(c), String(n)]) : [];
 }
 
-/** El backend aún no expone diapositivas: el inicio usa su banner de respaldo con piezas reales. */
-export async function listarDiapositivasPublicas() { return []; }
+/** GET /api/inicio/diapositivas — vigentes hoy; si no hay, la vista usa su banner de respaldo. */
+export async function listarDiapositivasPublicas() {
+  const r = await pedir('GET', '/inicio/diapositivas');
+  return (r?.elementos ?? []).map(diapositivaPublica);
+}
 
 export const listarGaleria = pendiente('Sala virtual');
 
 /* ------------------------------ Sesión ------------------------------ */
+/**
+ * Rol de la sesión conocida y favoritos del cliente (en memoria de la página,
+ * nunca en el almacenamiento del navegador). Se actualizan con cada consulta
+ * de la sesión, inicio, registro y cierre.
+ */
+let rolSesion = null;
+let favoritosCliente = null;
+
+async function conFavoritos(u) {
+  rolSesion = u?.rol ?? null;
+  favoritosCliente = u?.rol === 'CLIENTE' ? new Set(await pedir('GET', '/cuenta/favoritos/ids')) : null;
+  return usuarioVista(u, favoritosCliente ?? []);
+}
+
 /** GET /api/sesion → usuario o null (sin sesión). Un fallo de conexión se propaga (no equivale a «sin sesión»). */
 export async function usuarioActual() {
-  try { return await pedir('GET', '/sesion'); }
-  catch (e) { if (e.estado === 401) return null; throw e; }
+  let u;
+  try { u = await pedir('GET', '/sesion'); }
+  catch (e) { if (e.estado === 401) { rolSesion = null; favoritosCliente = null; return null; } throw e; }
+  return conFavoritos(u);
 }
-export const iniciarSesion = (email, clave) => pedir('POST', '/sesion', { cuerpo: { email, clave } });
-export async function cerrarSesion() { await pedir('DELETE', '/sesion'); catalogosEnCache = null; }
+export async function iniciarSesion(email, clave) { return conFavoritos(await pedir('POST', '/sesion', { cuerpo: { email, clave } })); }
+export async function cerrarSesion() { await pedir('DELETE', '/sesion'); catalogosEnCache = null; rolSesion = null; favoritosCliente = null; }
 
-export const registrarCliente = pendiente('Registro de clientes');
+/* --------------------------- Cuentas (fase 9) --------------------------- */
+/** POST /api/cuenta/registro — crea la cuenta de cliente e inicia sesión. */
+export async function registrarCliente(datos = {}) {
+  const u = await pedir('POST', '/cuenta/registro', { cuerpo: {
+    nombre: datos.nombre ?? '', email: datos.email ?? '', celular: datos.celular || null, clave: datos.clave ?? '',
+    preferencias: preferenciasACodigos(datos.preferencias), avisosNovedades: !!datos.avisosNovedades, aceptaPrivacidad: datos.aceptaPrivacidad === true,
+  } });
+  return conFavoritos(u);
+}
+/** Recuperación por correo: necesita un servicio de envío de correos (pendiente de contratar). */
 export const solicitarRecuperacion = pendiente('Recuperación de contraseña');
 export const restablecerClave = pendiente('Recuperación de contraseña');
-export const actualizarPerfil = pendiente('Perfil de cliente');
-export const alternarFavorito = pendiente('Favoritos');
-export const listarFavoritos = pendiente('Favoritos');
-export const crearSolicitud = pendiente('Solicitudes de información');
-export const misSolicitudes = pendiente('Solicitudes de información');
-/** Historial local de vistas: no existe en el backend; no se registra nada. */
-export async function registrarVista() {}
-export async function listarVistos() { return []; }
+/** PATCH /api/cuenta/perfil */
+export async function actualizarPerfil(cambios = {}) {
+  const u = await pedir('PATCH', '/cuenta/perfil', { cuerpo: {
+    nombre: cambios.nombre ?? '', celular: cambios.celular || null,
+    preferencias: preferenciasACodigos(cambios.preferencias), avisosNovedades: !!cambios.avisosNovedades,
+  } });
+  return usuarioVista(u, favoritosCliente ?? []);
+}
+/** PUT /api/cuenta/clave — cambio con la contraseña actual; cierra las demás sesiones. */
+export const cambiarClave = (claveActual, claveNueva) => pedir('PUT', '/cuenta/clave', { cuerpo: { claveActual, claveNueva } });
+
+/** PUT|DELETE /api/cuenta/favoritos/:id → nuevo estado (true = guardada). */
+export async function alternarFavorito(piezaId) {
+  if (!favoritosCliente) favoritosCliente = new Set(await pedir('GET', '/cuenta/favoritos/ids'));
+  const guardada = favoritosCliente.has(piezaId);
+  const r = await pedir(guardada ? 'DELETE' : 'PUT', `/cuenta/favoritos/${id(piezaId)}`, guardada ? {} : { cuerpo: {} });
+  if (r?.favorito) favoritosCliente.add(piezaId); else favoritosCliente.delete(piezaId);
+  return r?.favorito === true;
+}
+/** GET /api/cuenta/favoritos — las que ya no están publicadas llegan como { id, retirada, titulo }. */
+export async function listarFavoritos() {
+  return ((await pedir('GET', '/cuenta/favoritos'))?.elementos ?? []).map(favoritoVista);
+}
+/** POST /api/cuenta/vistos/:id — solo con sesión de cliente; un fallo no interrumpe la ficha. */
+export async function registrarVista(piezaId) {
+  if (rolSesion !== 'CLIENTE') return;
+  try { await pedir('POST', `/cuenta/vistos/${id(piezaId)}`, { cuerpo: {} }); } catch { /* el historial es accesorio */ }
+}
+export async function listarVistos() {
+  if (rolSesion !== 'CLIENTE') return [];
+  return ((await pedir('GET', '/cuenta/vistos'))?.elementos ?? []).map(piezaPublica);
+}
+/** POST /api/cuenta/solicitudes { piezaId?, tipo, mensaje } */
+export const crearSolicitud = ({ piezaId = null, tipo, mensaje = '' } = {}) =>
+  pedir('POST', '/cuenta/solicitudes', { cuerpo: { piezaId: piezaId || null, tipo, mensaje: mensaje ?? '' } });
+/** GET /api/cuenta/solicitudes — historial propio. */
+export async function misSolicitudes() { return (await pedir('GET', '/cuenta/solicitudes'))?.elementos ?? []; }
 
 /* ------------------------- Catálogos auxiliares ------------------------- */
 let catalogosEnCache = null;
@@ -105,6 +165,13 @@ export const crearPieza = (cuerpo) => pedir('POST', '/admin/piezas', { cuerpo })
 export const actualizarPieza = (idPieza, cuerpo) => pedir('PUT', `/admin/piezas/${id(idPieza)}`, { cuerpo });
 /** POST /api/admin/piezas/:id/aprobar — PostgreSQL asigna el código. No publica. */
 export const aprobarPieza = (idPieza, version) => pedir('POST', `/admin/piezas/${id(idPieza)}/aprobar`, { cuerpo: version === undefined ? {} : { version } });
+/**
+ * POST /api/admin/piezas/:id/tipo — corrección del tipo (database/007).
+ * Sin `confirmar`: vista previa (qué se retira, si vuelve a borrador, si se
+ * pausa la publicación). Con `confirmar: true`: la aplica y devuelve la ficha.
+ */
+export const corregirTipoPieza = (idPieza, { tipo, version, confirmar = false }) =>
+  pedir('POST', `/admin/piezas/${id(idPieza)}/tipo`, { cuerpo: { tipo, version, confirmar } });
 /** PUT /api/admin/piezas/:id/existencias — reemplaza la lista completa de ubicaciones de esa pieza. */
 export const actualizarExistencias = (idPieza, version, existencias) =>
   pedir('PUT', `/admin/piezas/${id(idPieza)}/existencias`, { cuerpo: { version, existencias } });
@@ -232,18 +299,64 @@ export const decidirSugerenciasFila = (idImp, idFila, idSolicitud, version, deci
 /* --------------------- Sin backend todavía (pendientes) --------------------- */
 export const listarInventario = pendiente('Listado completo del inventario');
 export const listarPublicaciones = pendiente('Listado de publicaciones del prototipo');
-export const listarSolicitudes = pendiente('Solicitudes de clientes');
-export const cambiarEstadoSolicitud = pendiente('Solicitudes de clientes');
+/* ------------------------ Solicitudes (encargado) ------------------------ */
+/** GET /api/admin/solicitudes — las 100 más relevantes (pendientes primero). */
+export async function listarSolicitudes(filtros = {}) {
+  return (await pedir('GET', '/admin/solicitudes', { consulta: { porPagina: 100, ...filtros } }))?.elementos ?? [];
+}
+export const listarSolicitudesPagina = (filtros = {}) => pedir('GET', '/admin/solicitudes', { consulta: filtros });
+/** PATCH /api/admin/solicitudes/:id { estado, observacion? } */
+export const cambiarEstadoSolicitud = (idSol, estado, observacion) =>
+  pedir('PATCH', `/admin/solicitudes/${id(idSol)}`, { cuerpo: observacion === undefined ? { estado } : { estado, observacion } });
 /** Firma del prototipo (importación en el navegador). En el modo real se usan las funciones de «Carga masiva». */
 export const importarFichas = pendiente('Importación del prototipo');
 /** Firma del prototipo (análisis simulado por tipo). En el modo real se usan las funciones de arriba. */
 export const sugerirAtributos = pendiente('Catalogación con IA del prototipo');
-export const listarDiapositivas = pendiente('Diapositivas de la página de inicio');
-export const obtenerDiapositiva = pendiente('Diapositivas de la página de inicio');
-export const crearDiapositiva = pendiente('Diapositivas de la página de inicio');
-export const actualizarDiapositiva = pendiente('Diapositivas de la página de inicio');
-export const cambiarEstadoDiapositiva = pendiente('Diapositivas de la página de inicio');
-export const eliminarDiapositiva = pendiente('Diapositivas de la página de inicio');
-export const ordenarDiapositivas = pendiente('Diapositivas de la página de inicio');
-/** En el modo real no hay datos de ejemplo que restablecer. */
+/* ------------------------- Página de inicio (fase 9) ------------------------- */
+const INI = '/admin/inicio/diapositivas';
+export async function listarDiapositivas() { return ((await pedir('GET', INI))?.elementos ?? []).map(diapositivaAdmin); }
+export async function obtenerDiapositiva(idD) { return diapositivaAdmin(await pedir('GET', `${INI}/${id(idD)}`)); }
+/**
+ * Cuerpo de una diapositiva: JSON, o multipart («datos» + «imagen») si hay
+ * una imagen nueva (data URL optimizada por el editor). Una imagen ya
+ * guardada (URL firmada) no se reenvía: el servidor conserva la suya.
+ */
+function blobDeDataUrl(url) {
+  const [cabecera, base64] = url.split(',');
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: cabecera.slice(5).split(';')[0] });
+}
+async function cuerpoDiapositiva(datos) {
+  const r = datos.recurso ?? { tipo: 'ninguno' };
+  const nueva = r.tipo === 'imagen' && /^data:image\//.test(r.src ?? '');
+  const json = {
+    intro: datos.intro ?? '', titulo: datos.titulo ?? '', mensaje: datos.mensaje ?? '',
+    recurso: r.tipo === 'pieza' ? { tipo: 'pieza', piezaId: r.piezaId } : r.tipo === 'imagen' ? { tipo: 'imagen', alt: r.alt ?? '' } : { tipo: 'ninguno' },
+    animacion: datos.animacion === 'estatica' ? 'estatica' : 'giro',
+    botones: (datos.botones ?? []).map((b) => ({ texto: b.texto, destino: b.destino?.tipo === 'pieza' ? { tipo: 'pieza', piezaId: b.destino.piezaId } : { tipo: b.destino?.tipo } })),
+    inicio: datos.inicio || null, fin: datos.fin || null, activo: datos.activo !== false,
+  };
+  if (!nueva) return json;
+  const fd = new FormData();
+  fd.append('datos', JSON.stringify(json));
+  fd.append('imagen', blobDeDataUrl(r.src), 'imagen');
+  return fd;
+}
+export async function crearDiapositiva(datos) { return diapositivaAdmin(await pedir('POST', INI, { cuerpo: await cuerpoDiapositiva(datos) })); }
+export async function actualizarDiapositiva(idD, datos) { return diapositivaAdmin(await pedir('PUT', `${INI}/${id(idD)}`, { cuerpo: await cuerpoDiapositiva(datos) })); }
+export const cambiarEstadoDiapositiva = (idD, activo) => pedir('PATCH', `${INI}/${id(idD)}/estado`, { cuerpo: { activo: !!activo } });
+export const eliminarDiapositiva = (idD) => pedir('DELETE', `${INI}/${id(idD)}`);
+export const ordenarDiapositivas = (ids) => pedir('PUT', `${INI}/orden`, { cuerpo: { ids } });
+
+/* ---------------------- Promociones individuales (fase 9) ---------------------- */
+const PROMO = (idPieza) => `/admin/publicaciones/${id(idPieza)}/promociones`;
+export const listarPromociones = (idPieza) => pedir('GET', PROMO(idPieza));
+export const crearPromocion = (idPieza, datos) => pedir('POST', PROMO(idPieza), { cuerpo: datos });
+export const editarPromocion = (idPieza, idPromo, datos) => pedir('PUT', `${PROMO(idPieza)}/${id(idPromo)}`, { cuerpo: datos });
+export const retirarPromocion = (idPieza, idPromo) => pedir('POST', `${PROMO(idPieza)}/${id(idPromo)}/retirar`, { cuerpo: {} });
+
+/* ------------------------------ Etiquetas (fase 9) ------------------------------ */
+/** POST /api/admin/etiquetas/datos — datos actuales de fichas aprobadas (solo lectura). */
+export const datosEtiquetas = (ids) => pedir('POST', '/admin/etiquetas/datos', { cuerpo: { piezas: ids } });
+
 export async function restablecerDatos() {}

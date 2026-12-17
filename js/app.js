@@ -9,6 +9,8 @@
  * Fase 6B: el modo (simulado | real) se elige en js/config/entorno.js. En modo
  * real, la administración usa las vistas de js/vistas/admin-real.js y las
  * funciones sin backend muestran un aviso «pendiente» (js/vistas/pendiente.js).
+ * Fase 9: cuentas de clientes, favoritos, solicitudes, página de inicio,
+ * promociones y etiquetas ya usan el backend en modo real.
  */
 import * as api from './servicios/api.js';
 import { esc, $, toast, dialogo } from './ui/componentes.js';
@@ -20,8 +22,9 @@ import { vistaInventario, vistaFormulario, vistaImportar, vistaPublicaciones, vi
 import { vistaPaginaInicio } from './vistas/admin-inicio.js';
 import { enlaceMarca, activarLogo } from './ui/logo.js';
 import { esModoReal, cambiarModo, API_BASE } from './config/entorno.js';
-import { vistaPendiente, avisoPendiente } from './vistas/pendiente.js';
+import { vistaPendiente } from './vistas/pendiente.js';
 import { vistaInventarioReal, vistaFormularioReal, vistaPublicacionesReal, MENU_ADMIN_REAL } from './vistas/admin-real.js';
+import { vistaEtiquetasReal } from './vistas/etiquetas-real.js';
 import { vistaImportarReal } from './vistas/importar-real.js';
 import { vistaPapelera } from './vistas/papelera.js';
 
@@ -37,10 +40,11 @@ const ctx = {
   opTarjeta: (p) => ({ favorito: ctx.esFavorito(p.id), conSesion: !!ctx.usuario }),
   /** Devuelve true/false (nuevo estado) o null si el usuario no inició sesión. */
   async alternarFavorito(id) {
-    if (REAL) { avisoPendiente('Favoritos', 'Guardar piezas favoritas se habilitará cuando existan las cuentas de clientes.'); return null; }
     if (!ctx.usuario) { pedirSesion('Inicia sesión para guardar tus piezas favoritas.', () => ctx.alternarFavorito(id)); return null; }
     if (ctx.usuario.rol !== 'CLIENTE') { toast('Los favoritos son para cuentas de clientes', 'error'); return null; }
-    const ahora = await api.alternarFavorito(id);
+    let ahora;
+    try { ahora = await api.alternarFavorito(id); }
+    catch (err) { toast(err.message, 'error'); return null; }
     await ctx.refrescarUsuario();
     toast(ahora ? 'Guardada en tus favoritos' : 'Quitada de favoritos');
     return ahora;
@@ -57,7 +61,6 @@ const ctx = {
     });
   },
   abrirSolicitud(op) {
-    if (REAL) return avisoPendiente('Solicitudes', 'Las solicitudes de información y los avisos de disponibilidad se habilitarán en una fase posterior.');
     if (!ctx.usuario) return pedirSesion('Inicia sesión o crea tu cuenta para enviar solicitudes.', () => ctx.abrirSolicitud(op));
     if (ctx.usuario.rol !== 'CLIENTE') return toast('Las solicitudes se envían desde una cuenta de cliente', 'error');
     dialogoSolicitud(ctx, op);
@@ -130,7 +133,6 @@ function pintarCabecera() {
   a.innerHTML = u && u.rol === 'CLIENTE'
     ? `<a class="btn btn-sec" href="#cuenta">♥ <span>Mi cuenta · ${u.favoritos?.length ?? 0}</span></a>`
     : u ? `<a class="btn btn-pri" href="#admin">Panel del encargado</a>`
-    : REAL ? `<a class="btn btn-sec" href="#ingresar">Ingresar</a>`
     : `<a class="btn btn-sec" href="#ingresar">Ingresar</a><a class="btn btn-pri" href="#registro">Crear cuenta</a>`;
 }
 
@@ -195,19 +197,18 @@ async function enrutar() {
 }
 
 /**
- * Rutas del modo real. Devuelve true si la atendió. La sala virtual, el
- * registro y las secciones sin backend muestran un aviso «pendiente».
+ * Rutas del modo real. Devuelve true si la atendió; si no, se usa la vista
+ * común (que llama a api-http.js). La recuperación de contraseña muestra un
+ * aviso «pendiente».
  */
 async function rutaReal(c, h) {
   let m;
   // La exhibición virtual (#sala, #epoca-*, #admin-exhibicion*) aún no usa el backend:
   // sus datos viven en este navegador (servicios/exhibicion-local.js), también en modo real.
-  if (h === 'registro' || h === 'recuperar') { vistaPendiente(c, h, { volver: '#ingresar', demo: false }); return true; }
-  if (h === 'cuenta') {
-    if (ctx.usuario?.rol === 'ENCARGADO') { location.hash = 'admin'; return true; }
-    if (!ctx.usuario) { location.hash = 'ingresar'; return true; }
-    vistaPendiente(c, 'cuenta', { demo: false }); return true;
-  }
+  // Fase 9: el registro, «Mi cuenta», las solicitudes y la página de inicio usan las vistas comunes con el backend.
+  // La recuperación de contraseña necesita un servicio de envío de correos (pendiente).
+  if (h === 'recuperar') { vistaPendiente(c, h, { volver: '#ingresar', demo: false }); return true; }
+  if (h === 'cuenta' && ctx.usuario?.rol === 'ENCARGADO') { location.hash = 'admin'; return true; }
   if (h === 'admin') { limpiar = await vistaInventarioReal(c, ctx); return true; }
   if (h === 'admin-nueva') { limpiar = await vistaFormularioReal(c, ctx, null); return true; }
   if ((m = h.match(/^admin-editar-(.+)$/))) { limpiar = await vistaFormularioReal(c, ctx, m[1]); return true; }
@@ -215,9 +216,7 @@ async function rutaReal(c, h) {
   if (h === 'admin-papelera') { limpiar = await vistaPapelera(c, ctx); return true; }
   // Carga masiva desde Excel (fases 8A y 8B); la importación abierta va en la dirección para recuperarla al recargar.
   if ((m = h.match(/^admin-importar(?:-(.+))?$/))) { limpiar = await vistaImportarReal(c, ctx, m[1] ?? null); return true; }
-  for (const clave of ['admin-etiquetas', 'admin-solicitudes', 'admin-inicio']) {
-    if (h === clave || h.startsWith(clave + '-')) { vistaPendiente(c, clave, { volver: '#admin' }); return true; }
-  }
+  if ((m = h.match(/^admin-etiquetas(?:-(.+))?$/))) { limpiar = await vistaEtiquetasReal(c, ctx, m[1] ?? null); return true; }
   return false;
 }
 

@@ -409,5 +409,86 @@ export function filaPublicacion(el) {
     fechaPublicacion: pub?.fechaPublicacion ?? null,
     fechaPausa: pub?.fechaPausa ?? null,
     visitas: pub?.visitas ?? null,
+    // Fase 9: promoción vigente o próxima (o null) y si tiene publicación (para ofrecer «Promoción»).
+    tienePublicacion: Boolean(pub),
+    promocion: el.promocion ? {
+      id: el.promocion.id, nombre: el.promocion.nombre ?? '', estado: el.promocion.estado,
+      descuentoPorcentaje: el.promocion.descuentoPorcentaje, precioPromocional: el.promocion.precioPromocional ?? null,
+      inicio: el.promocion.inicio, fin: el.promocion.fin,
+    } : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Fase 9: cuentas, página de inicio y etiquetas                       */
+/* ------------------------------------------------------------------ */
+/** Preferencias: nombre visible (config/catalogos.js) ⇄ código del esquema. */
+export const CODIGOS_PREFERENCIA = Object.freeze({
+  'Monedas extranjeras': 'MONEDAS_EXTRANJERAS', 'Monedas de Ecuador': 'MONEDAS_ECUADOR', 'Monedas USA': 'MONEDAS_USA',
+  Billetes: 'BILLETES', 'Billetes Ecuador': 'BILLETES_ECUADOR', 'Billetes USA': 'BILLETES_USA', Medallas: 'MEDALLAS',
+});
+const NOMBRE_PREFERENCIA = Object.fromEntries(Object.entries(CODIGOS_PREFERENCIA).map(([n, c]) => [c, n]));
+export const preferenciasACodigos = (nombres = []) => [...new Set((nombres ?? []).map((n) => CODIGOS_PREFERENCIA[n]).filter(Boolean))];
+export const preferenciasANombres = (codigos = []) => (codigos ?? []).map((c) => NOMBRE_PREFERENCIA[c]).filter(Boolean);
+
+/** Usuario de la sesión (backend) → modelo de vista; `favoritos`: ids (solo clientes). */
+export function usuarioVista(u, favoritos = []) {
+  if (!u) return null;
+  if (u.rol !== 'CLIENTE') return u;
+  return { ...u, preferencias: preferenciasANombres(u.preferencias), favoritos: [...favoritos] };
+}
+
+const DESTINOS_DIAPOSITIVA = ['catalogo', 'monedas', 'billetes', 'medallas', 'sala', 'pieza'];
+function recursoDiapositiva(r) {
+  if (r?.tipo === 'pieza') return { tipo: 'pieza', piezaId: String(r.piezaId ?? '') };
+  if (r?.tipo === 'imagen') { const src = urlImagenSegura(r.src); return src ? { tipo: 'imagen', src, alt: r.alt ?? '' } : { tipo: 'ninguno' }; }
+  return { tipo: 'ninguno' };
+}
+const botonesDiapositiva = (b) => (Array.isArray(b) ? b : [])
+  .filter((x) => DESTINOS_DIAPOSITIVA.includes(x?.destino?.tipo))
+  .map((x) => ({ texto: String(x.texto ?? ''), destino: x.destino.tipo === 'pieza' ? { tipo: 'pieza', piezaId: String(x.destino.piezaId ?? '') } : { tipo: x.destino.tipo } }));
+
+/** Diapositiva pública: la pieza llega como ficha pública del backend. */
+export function diapositivaPublica(d) {
+  const pieza = d?.pieza ? piezaPublica(d.pieza) : null;
+  const recurso = recursoDiapositiva(d?.recurso);
+  return {
+    id: d.id, orden: d.orden, intro: d.intro ?? '', titulo: d.titulo ?? '', mensaje: d.mensaje ?? '',
+    recurso: recurso.tipo === 'pieza' && !pieza ? { tipo: 'ninguno' } : recurso,
+    animacion: d.animacion === 'estatica' ? 'estatica' : 'giro', botones: botonesDiapositiva(d.botones), pieza,
+  };
+}
+
+/** Diapositiva del panel (mismo modelo que js/dominio/inicio.js) + datos de sus piezas. */
+export function diapositivaAdmin(d) {
+  return {
+    id: d.id, orden: d.orden, activo: d.activo === true, intro: d.intro ?? '', titulo: d.titulo ?? '', mensaje: d.mensaje ?? '',
+    recurso: recursoDiapositiva(d.recurso), animacion: d.animacion === 'estatica' ? 'estatica' : 'giro',
+    botones: botonesDiapositiva(d.botones), inicio: d.inicio ?? null, fin: d.fin ?? null, estado: d.estado,
+    creadaEn: d.creadaEn, actualizadaEn: d.actualizadaEn, actualizadaPor: d.actualizadaPor ?? '',
+    piezas: Object.fromEntries(Object.entries(d.piezas ?? {}).map(([k, p]) => [k, { ...p, imagen: urlImagenSegura(p?.imagen) }])),
+  };
+}
+
+/** Tarjeta de favoritos: pieza pública o { id, retirada, titulo }. */
+export const favoritoVista = (x) => (x?.retirada ? { id: x.id, retirada: true, titulo: x.titulo ?? '' } : piezaPublica(x));
+
+/** Etiqueta: ficha aprobada del backend → textos de la etiqueta (diseño existente, componentes A–I). */
+export function etiquetaDesdeFicha(f) {
+  const nombreTipoEmision = NOMBRES_TIPO_EMISION[f.tipoEmision] ?? '';
+  const graduador = f.graduador && f.graduador.toLowerCase() !== 'sin graduar' ? f.graduador : '';
+  const descripcion = String(f.descripcion ?? '').replace(/\s+/g, ' ').trim();
+  const conMaterial = ['moneda', 'medalla', 'loteMoneda', 'loteMedalla'].includes(f.tipo);
+  return {
+    id: f.id, tipo: f.tipo, codigo: f.codigoInventario ?? '',
+    pais: nombresPaises(f),
+    denominacion: f.denominacion || f.nombre || '',
+    anio: textoAnio(f),
+    codigoCatalogo: f.codigoCatalogo ?? '',
+    superior: [nombreTipoEmision && f.tipoEmision !== 'CIRCULANTE' ? nombreTipoEmision : '', graduador].filter(Boolean).join(' · '),
+    calidad: [f.calidadCodigo, f.calidadDetalle].filter(Boolean).join(' ') || '',
+    material: conMaterial ? f.material ?? '' : '',
+    inferior: descripcion.length > 60 ? `${descripcion.slice(0, 60)}…` : descripcion,
+    precio: f.precio ?? null,
   };
 }

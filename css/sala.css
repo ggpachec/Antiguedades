@@ -122,6 +122,15 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   body * { visibility: hidden; } .hoja-etiquetas, .hoja-etiquetas * { visibility: visible; }
   .hoja-etiquetas { position: absolute; inset: 0; grid-template-columns: repeat(3, 1fr); gap: 4mm; } .etiqueta { break-inside: avoid; }
 }
+/* Fase 9 (modo real): varias hojas de 30; cada hoja empieza en una página nueva al imprimir. */
+.hojas-impresion { display: grid; gap: 10px; }
+.hojas-impresion .hoja-num { margin: 8px 0 0; font-size: 13px; }
+@media print {
+  .hojas-impresion { position: absolute; inset: 0; display: block; }
+  .hojas-impresion .hoja-num { display: none; }
+  .hojas-impresion .hoja-etiquetas { position: static; break-after: page; }
+  .hojas-impresion .hoja-etiquetas:last-child { break-after: auto; }
+}
 
 /* ---------- Panel · Página de inicio ---------- */
 .lista-diapos { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 10px; }
@@ -155,3 +164,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .vista-previa-inicio .diapo { min-height: 360px; }
 .vista-previa-inicio a.btn { cursor: default; }
 @media (max-width: 1200px) { .editor-diapo { grid-template-columns: 1fr; } .editor-vista-previa { position: static; order: -1; } }
+
+/* Fase 9 · Etiquetas (modo real): listado a la izquierda, selección y vista previa a la derecha; en una columna si no hay espacio. */
+.etq-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1100px) { .etq-layout { grid-template-columns: minmax(0, 1fr); } }
+.etq-layout .btn-txt { border: 0; cursor: pointer; }

@@ -25,6 +25,8 @@ import { CAMPOS_REALES, opcionesCatalogo, filtroMaterial, etiquetaCalidad, onzas
 import * as IA from '../admin/catalogacion-ia.js';
 import { crearFlujoIA, textoGuardadoParcial } from '../admin/flujo-ia.js';
 import { crearSeleccion, pausarEnLote } from '../admin/seleccion.js';
+import { dialogoPromociones, textoPromocion } from '../admin/promociones-real.js';
+import { camposIncompatibles, limpiarIncompatibles, fusionarTrasCambio, resumenCambioHTML, textoResultadoCambio, etiquetaRespaldo } from '../admin/cambio-tipo.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
 
 export const MENU_ADMIN_REAL = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-publicaciones', 'Publicaciones'],
@@ -262,6 +264,7 @@ export async function vistaFormularioReal(c, ctx, id) {
   let borradorAutomatico = false; // borrador creado por «Analizar con IA» en esta visita
   let salidaDecidida = false;
   let vigente = true;
+  let cambiandoTipo = false;      // corrección del tipo en curso (vista previa o aplicación)
 
   const paisesOrdenados = ecuadorPrimero(catalogos.paises ?? [], (p) => p.codigo === 'ECU');
   const usaIA = () => !ficha || ficha.estado === 'BORRADOR';
@@ -371,7 +374,7 @@ export async function vistaFormularioReal(c, ctx, id) {
     <form id="f-real" novalidate><div class="ficha-form-layout">
       <div class="panel">
         <div class="form-rejilla" style="margin-bottom:16px">
-          <label class="campo">Tipo de pieza<select name="tipo" id="r-tipo" ${nueva && !analizando ? '' : 'disabled'}>${TIPOS_REALES.map((t) => `<option value="${t}" ${valores.tipo === t ? 'selected' : ''}>${esc(nombreTipo(t))}</option>`).join('')}</select></label>
+          <label class="campo">Tipo de pieza<select name="tipo" id="r-tipo" ${analizando || guardando || cambiandoTipo ? 'disabled' : ''}>${TIPOS_REALES.map((t) => `<option value="${t}" ${valores.tipo === t ? 'selected' : ''}>${esc(nombreTipo(t))}</option>`).join('')}</select>${nueva ? '' : '<span class="ayuda">Si no es correcto, corrígelo aquí: antes de aplicarlo verás qué cambia.</span>'}</label>
           <label class="campo doble">Código de inventario<input value="${esc(ficha?.codigoInventario ?? '')}" placeholder="Se asigna al aprobar" disabled><span class="ayuda">${ficha?.codigoInventario ? 'Generado por PostgreSQL al aprobar.' : 'Lo genera la base de datos al aprobar la ficha (no el navegador).'}</span></label>
         </div>
         <div class="form-rejilla">${paisesHTML()}${CAMPOS_REALES[valores.tipo].map(campoHTML).join('')}</div>
@@ -425,7 +428,7 @@ export async function vistaFormularioReal(c, ctx, id) {
     }
     const bloqueado = analizando || guardando;
     $$('button[type="submit"]', c).forEach((b) => { b.disabled = bloqueado; });
-    const tipo = $('#r-tipo', c); if (tipo) tipo.disabled = Boolean(ficha) || analizando;
+    const tipo = $('#r-tipo', c); if (tipo) tipo.disabled = analizando || guardando || cambiandoTipo;
     $$('.foto-slot', c).forEach((s) => { if (analizando) s.setAttribute('aria-disabled', 'true'); else s.removeAttribute('aria-disabled'); });
     $$('[data-descartar-foto]', c).forEach((b) => { b.disabled = analizando; });
   }
@@ -543,6 +546,80 @@ export async function vistaFormularioReal(c, ctx, id) {
     } catch { /* sin historial (o sin 004): el formulario manual sigue igual */ }
   }
 
+  /* ---------------------- Corrección del tipo de pieza ---------------------- */
+  const etiquetaCambio = (campo, tipo) => { const e = IA.etiquetaCampo(campo, tipo); return e && e !== campo ? e : etiquetaRespaldo(campo); };
+  const textoCambio = (campo, valor, tipo) => IA.textoValor(campo, valor, { catalogos, tipo });
+
+  /**
+   * El encargado decide el tipo. Ficha nueva: los campos se adaptan al tipo
+   * (avisando antes de quitar lo escrito). Ficha guardada (borrador, aprobada o
+   * publicada): vista previa del backend, confirmación y corrección
+   * transaccional (database/007). Nunca consulta a la IA.
+   */
+  async function cambiarTipo(nuevo) {
+    leerFormulario();
+    const anterior = valores.tipo;
+    if (!nuevo || nuevo === anterior || cambiandoTipo) return;
+    const locales = camposIncompatibles(valores, nuevo);
+    if (!ficha) {
+      if (locales.length && !confirm(`Un ${nombreTipo(nuevo).toLowerCase()} no tiene: ${locales.map((k) => etiquetaCambio(k, anterior)).join(', ')}. Esos valores se quitarán del formulario. ¿Continuar?`)) { pintar(); return; }
+      valores = limpiarIncompatibles(valores, nuevo);
+      ia = IA.alCambiarTipo(ia, nuevo);
+      errores = {};
+      pintar();
+      return;
+    }
+    cambiandoTipo = true;
+    refrescarIA();
+    try {
+      let vista;
+      try {
+        vista = await api.corregirTipoPieza(ficha.id, { tipo: nuevo, version: ficha.version });
+      } catch (err) {
+        if (!vigente) return;
+        if (err.esConflicto) aviso = { tipo: 'conflicto', texto: `${textoError(err)} El tipo no se cambió.` };
+        else if (err.esValidacion && err.detalle) {
+          const motivos = Object.values(err.detalle).map(String);
+          aviso = { tipo: 'error', texto: `No se puede cambiar a ${nombreTipo(nuevo).toLowerCase()} todavía: ${motivos.join(' ')}` };
+        } else aviso = { tipo: 'error', texto: `${textoError(err)} El tipo no se cambió.` };
+        pintar(); verAviso();
+        return;
+      }
+      if (!vigente) return;
+      const localesSinGuardar = locales.filter((k) => !Object.hasOwn(vista.retirar ?? {}, k));
+      const op = await preguntar(`¿Cambiar el tipo a ${nombreTipo(nuevo).toLowerCase()}?`,
+        resumenCambioHTML(vista, { nombreTipo, etiqueta: etiquetaCambio, texto: textoCambio, locales: localesSinGuardar }),
+        [['aplicar', `Cambiar a ${nombreTipo(nuevo).toLowerCase()}`, 'btn-pri'], ['cancelar', 'Cancelar', 'btn-sec']], { ancho: 580 });
+      if (op !== 'aplicar' || !vigente) { pintar(); return; } // el selector vuelve al tipo vigente
+      let r;
+      try {
+        r = await api.corregirTipoPieza(ficha.id, { tipo: nuevo, version: ficha.version, confirmar: true });
+      } catch (err) {
+        if (!vigente) return;
+        aviso = err.esConflicto ? { tipo: 'conflicto', texto: `${textoError(err)} El tipo no se cambió.` } : { tipo: 'error', texto: `${textoError(err)} El tipo no se cambió.` };
+        pintar(); verAviso();
+        return;
+      }
+      if (!vigente) return;
+      const anteriorFicha = ficha;
+      ficha = r.ficha;
+      valores = fusionarTrasCambio(valores, anteriorFicha, ficha);
+      periodoManual = Boolean(valores.periodo) && valores.periodo !== periodoSugerido(valores.anioInicio, valores.era);
+      ia = IA.alCambiarTipo(ia, ficha.tipo);
+      if (ia.detalle?.solicitud?.id) {
+        // Mismo análisis, releído: el servidor marca lo que ya no corresponde al tipo (sin consultar a Gemini).
+        try { ia = { ...ia, detalle: await api.obtenerAnalisisIA(ficha.id, ia.detalle.solicitud.id) }; } catch { /* se conserva el detalle anterior */ }
+      }
+      errores = {};
+      aviso = { tipo: 'ok', texto: textoResultadoCambio(r, { nombreTipo, etiqueta: etiquetaCambio }) };
+      pintar(); verAviso();
+      if (usaIA() && !ia.detalle) cargarAnalisisAnterior();
+    } finally {
+      cambiandoTipo = false;
+      if (vigente) refrescarIA();
+    }
+  }
+
   /** Antes de aprobar: sugerencias que se ven en el formulario pero nadie confirmó. */
   async function resolverPendientesAntesDeAprobar() {
     const pendientes = IA.rellenosPendientes(ia, valores);
@@ -658,7 +735,7 @@ export async function vistaFormularioReal(c, ctx, id) {
   });
   c.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'r-tipo') { leerFormulario(); valores.tipo = t.value; errores = {}; pintar(); return; }
+    if (t.id === 'r-tipo') { cambiarTipo(t.value); return; }
     if (t.id === 'r-agregar-pais' && t.value) { leerFormulario(); valores.paises = [...valores.paises, Number(t.value)]; ia = IA.alCambiarCampo(ia, 'paises', valores.paises); pintar(); return; }
     if (t.id === 'r-archivo') { elegirFoto(t.files?.[0]); return; }
     if (t.id === 'r-archivo-ia') { elegirFotosAnalisis([...(t.files ?? [])]); return; }
@@ -803,7 +880,7 @@ const seleccion = crearSeleccion(); // sobrevive al cambio de página y de filtr
 
 export async function vistaPublicacionesReal(c) {
   c.innerHTML = `<p class="eyebrow">Catálogo público</p><h1>Publicaciones</h1>
-    <p class="tenue">Publicar muestra una pieza aprobada en el catálogo. Pausar la retira sin borrar su ficha ni su inventario.</p>
+    <p class="tenue">Publicar muestra una pieza aprobada en el catálogo. Pausar la retira sin borrar su ficha ni su inventario. «Promoción» aplica un descuento temporal a una pieza sin cambiar el precio de su ficha.</p>
     <div class="tabs-pub" role="tablist">${FILTROS_PUB.map(([k, t]) => `<button type="button" role="tab" data-filtro="${k}" aria-selected="${estadoPub.filtro === k}">${esc(t)}</button>`).join('')}</div>
     <div class="barra-herr"><input id="pub-q" type="search" maxlength="100" placeholder="Buscar por nombre, código de inventario, denominación, país o año" value="${esc(estadoPub.q)}" aria-label="Buscar publicaciones"></div>
     <div class="barra-seleccion" id="pub-sel" aria-live="polite"></div>
@@ -819,7 +896,6 @@ export async function vistaPublicacionesReal(c) {
     const n = seleccion.tamano;
     $('#pub-sel', c).innerHTML = n ? `<strong>${n} ${n === 1 ? 'seleccionada' : 'seleccionadas'}</strong>
       <button type="button" class="btn btn-sec btn-sm" data-pausar-lote>Pausar seleccionadas</button>
-      <button type="button" class="btn btn-sec btn-sm" disabled title="Las promociones se habilitarán en una fase posterior">Configurar promoción (próximamente)</button>
       <button type="button" class="btn-txt" data-limpiar-sel>Quitar selección</button>` : '';
     const todas = $('#pub-todas', c);
     if (todas) { todas.checked = seleccion.paginaCompleta(filas); todas.indeterminate = !todas.checked && filas.some((f) => seleccion.tiene(f.id)); }
@@ -844,13 +920,15 @@ export async function vistaPublicacionesReal(c) {
       $('#pub-filas', c).innerHTML = filas.length ? filas.map((f) => `<tr>
         <td><input type="checkbox" data-sel="${esc(f.id)}" ${seleccion.tiene(f.id) ? 'checked' : ''} aria-label="Seleccionar ${esc(f.titulo)}"></td>
         <td><div class="celda-pieza">${fotoMini(f.foto)}<div><strong>${esc(f.titulo)}</strong><small>${esc(f.codigo || 'Sin código')} · ${esc(f.tipoNombre)}</small></div></div></td>
-        <td class="num">${f.precio === null ? '—' : precio(f.precio)}</td>
+        <td class="num">${f.precio === null ? '—' : f.promocion?.estado === 'VIGENTE' && f.promocion.precioPromocional
+          ? `<s class="tenue">${precio(f.precio)}</s> ${precio(f.promocion.precioPromocional)}` : precio(f.precio)}${f.promocion ? `<br><small class="tenue">${esc(textoPromocion(f.promocion))}</small>` : ''}</td>
         <td>${f.disponible ? 'Disponible' : '<span class="tenue">Agotada</span>'}</td>
         <td>${estadoHTML(f)}</td>
         <td><div class="fila-botones">
           ${f.activa ? `<button type="button" class="btn btn-sec btn-sm" data-pausar="${esc(f.id)}">Pausar</button><a class="btn btn-sec btn-sm" href="#pieza-${esc(f.id)}">Ver en el catálogo</a>` : ''}
           ${f.pausada && f.publicable ? `<button type="button" class="btn btn-pri btn-sm" data-reactivar="${esc(f.id)}">Reactivar</button>` : ''}
           ${!f.activa && !f.pausada && f.publicable ? `<button type="button" class="btn btn-pri btn-sm" data-publicar="${esc(f.id)}">Publicar</button>` : ''}
+          ${f.tienePublicacion ? `<button type="button" class="btn btn-sec btn-sm" data-promocion="${esc(f.id)}">Promoción</button>` : ''}
           <a class="btn btn-sec btn-sm" href="#admin-editar-${esc(f.id)}">Ficha</a></div></td></tr>`).join('')
         : '<tr><td colspan="6" class="tenue" style="text-align:center;padding:30px">No hay piezas con estos criterios.</td></tr>';
       $('#pub-pag', c).innerHTML = paginacion(r.pagina, r.totalPaginas, r.total);
@@ -897,6 +975,8 @@ export async function vistaPublicacionesReal(c) {
     if (e.target.closest('[data-limpiar-sel]')) { seleccion.limpiar(); $$('[data-sel]', c).forEach((x) => { x.checked = false; }); pintarSeleccion(); return; }
     const lote = e.target.closest('[data-pausar-lote]');
     if (lote) { pausarSeleccionadas(lote); return; }
+    const promo = e.target.closest('[data-promocion]');
+    if (promo) { dialogoPromociones(promo.dataset.promocion, { alCambiar: () => pintar() }); return; }
     const b = e.target.closest('[data-publicar],[data-pausar],[data-reactivar]');
     if (!b) return;
     if (b.dataset.publicar) accion(b, () => api.publicar(b.dataset.publicar), (r) => (r?.resultado === 'sinCambios' ? 'La pieza ya estaba publicada' : 'Pieza publicada en el catálogo'));

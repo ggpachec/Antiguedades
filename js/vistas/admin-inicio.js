@@ -9,6 +9,22 @@ import * as R from '../dominio/reglas.js';
 import * as INI from '../dominio/inicio.js';
 import { esc, $, $$, fecha, toast, dialogo, imagenPrincipal, comprimirImagen } from '../ui/componentes.js';
 import { crearCarrusel } from '../ui/carrusel-inicio.js';
+import { esModoReal } from '../config/entorno.js';
+
+/**
+ * Piezas publicadas para elegir. En modo real el catálogo es paginado: se
+ * piden las más recientes (hasta 240) en lugar del inventario completo.
+ */
+async function piezasParaElegir() {
+  if (!esModoReal()) return (await api.listarPiezasPublicas({ orden: 'recientes' })).items;
+  const items = [];
+  for (let pagina = 1; pagina <= 5; pagina += 1) {
+    const r = await api.listarPiezasPublicas({ orden: 'recientes', pagina, porPagina: 48 });
+    items.push(...r.items);
+    if (pagina >= (r.totalPaginas ?? 1)) break;
+  }
+  return items;
+}
 
 const L = INI.LIMITES_DIAPOSITIVA;
 const IMG = INI.IMAGEN_DIAPOSITIVA;
@@ -25,17 +41,25 @@ const vigencia = (s) => `${s.inicio ? 'Desde el ' + fecha(s.inicio) : 'Desde su 
 
 /* ============================== LISTADO ============================== */
 async function vistaListado(c) {
-  const [lista, inventario] = await Promise.all([api.listarDiapositivas(), api.listarInventario()]);
+  // Modo real: cada diapositiva trae los datos mínimos de sus piezas (s.piezas); no se descarga el inventario.
+  const [lista, inventario] = await Promise.all([api.listarDiapositivas(), esModoReal() ? [] : api.listarInventario()]);
   const pieza = (id) => inventario.find(p => p.id === id);
+  const infoReal = (s, id) => s.piezas?.[id] ?? null;
   const lleno = lista.length >= INI.MAX_DIAPOSITIVAS;
   const visibles = lista.filter(s => s.estado === 'PUBLICADA').length;
 
   const miniatura = (s) => {
+    if (s.recurso.tipo === 'pieza' && esModoReal()) { const i = infoReal(s, s.recurso.piezaId); return i?.imagen ? `<img class="mini" src="${esc(i.imagen)}" alt="">` : '<span class="mini mini-vacia">?</span>'; }
     if (s.recurso.tipo === 'pieza') { const p = pieza(s.recurso.piezaId); return p ? `<img class="mini" src="${esc(imagenPrincipal(p))}" alt="">` : '<span class="mini mini-vacia">?</span>'; }
     if (s.recurso.tipo === 'imagen') return `<img class="mini" src="${esc(s.recurso.src)}" alt="">`;
     return '<span class="mini mini-vacia">Aa</span>';
   };
   const recursoTxt = (s) => {
+    if (s.recurso.tipo === 'pieza' && esModoReal()) {
+      const i = infoReal(s, s.recurso.piezaId);
+      if (!i?.existe) return '<span class="aviso-txt">La pieza ya no existe</span>';
+      return `Pieza: ${esc(i.nombre)}${i.codigoInventario ? ' · ' + esc(i.codigoInventario) : ''}${i.publicada ? '' : ' <span class="aviso-txt">(ya no está publicada: se muestra sin imagen)</span>'}`;
+    }
     if (s.recurso.tipo === 'pieza') {
       const p = pieza(s.recurso.piezaId);
       if (!p) return '<span class="aviso-txt">La pieza ya no existe</span>';
@@ -102,7 +126,7 @@ const mensajeError = (err) => err.message + (err.detalle ? ' ' + Object.values(e
 
 /* ============================== EDITOR ============================== */
 async function vistaEditor(c, ctx, id) {
-  const [lista, { items: piezas }] = await Promise.all([api.listarDiapositivas(), api.listarPiezasPublicas({ orden: 'recientes' })]);
+  const [lista, piezas] = await Promise.all([api.listarDiapositivas(), piezasParaElegir()]);
   const nueva = !id;
   let s;
   if (nueva) {
@@ -116,7 +140,7 @@ async function vistaEditor(c, ctx, id) {
     if (!s) { c.innerHTML = `<div class="vacio"><h2>La diapositiva no existe</h2><a class="btn btn-pri" href="#admin-inicio">Volver</a></div>`; return; }
   }
   let imagenSrc = s.recurso.tipo === 'imagen' ? s.recurso.src : '';
-  const tituloPieza = (p) => `${R.tituloPieza(p)} · ${p.codigo}`;
+  const tituloPieza = (p) => `${R.tituloPieza(p)}${p.codigo ? ' · ' + p.codigo : ''}`;
   const opcionesPieza = (sel, filtro = '') => {
     const k = R.normalizar(filtro);
     const l = piezas.filter(p => !k || p.id === sel || R.normalizar(tituloPieza(p) + ' ' + p.pais + ' ' + p.anio).includes(k));

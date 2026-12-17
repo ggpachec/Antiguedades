@@ -8,5 +8,5 @@
  * (sin imagen rota ni espacio vacío). Para desactivarlo, usa `src: null`.
  */
 export const LOGO = {
-  src: 'assets/marca/logo.svg',
+  src: 'assets/marca/logo.png',
 };

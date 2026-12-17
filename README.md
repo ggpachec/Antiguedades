@@ -97,7 +97,9 @@ index.html ─ js/app.js                 enrutador por hash, cabecera, sesión, 
   js/vistas/publico.js                 inicio, catálogo, ficha (+ sala virtual, sin cambios)
   js/vistas/admin.js                   administración de la demostración (añade «Eliminar» por fila y el botón «Papelera»)
   js/vistas/admin-real.js              administración del modo real: inventario, formulario, publicaciones
-  js/vistas/pendiente.js               pantallas y avisos «pendiente» del modo real
+  js/vistas/pendiente.js               pantallas y avisos «pendiente» del modo real (sala y recuperación)
+  js/vistas/etiquetas-real.js          etiquetas del modo real (fase 9)
+  js/admin/promociones-real.js         diálogo de promociones individuales (fase 9)
   js/admin/campos-reales.js            campos del formulario por tipo, según el esquema
   js/vistas/papelera.js                papelera (ambos modos) y diálogo «Enviar a la papelera» del inventario
   js/admin/seleccion.js                selección múltiple, pausa en lote, acciones en lote con detención, reunir páginas
@@ -155,18 +157,22 @@ recuperación de contraseña (se indica en el formulario).
 | Área | Estado | Detalle |
 |------|--------|---------|
 | Catálogo público, ficha, países | **Conectado** | `GET /api/piezas` (paginado en el servidor, 24 por página), `/api/piezas/:id`, `/api/catalogos/paises`. Sin facetas (no se inventan conteos). Piezas agotadas visibles como «No disponible»; una pieza no publicada muestra «Pieza no disponible». |
-| Inicio | **Conectado** | Nuevos ingresos reales (`orden=novedades`); el buscador abre el catálogo real con el término. Sin diapositivas en el backend: se muestra el banner institucional de respaldo (sin piezas ficticias). |
+| Inicio | **Conectado** | Nuevos ingresos reales (`orden=novedades`); el buscador abre el catálogo real con el término. Carrusel con las diapositivas vigentes de `GET /api/inicio/diapositivas`; sin ninguna, el banner institucional de respaldo. |
 | Sesión del encargado | **Conectado** | Ver arriba. |
 | Inventario | **Conectado** | Listado paginado (25), búsqueda, filtros (tipo, estado, disponibilidad, ubicación, orden), indicadores, existencias por ubicación, historial de precios. |
 | Formulario de piezas | **Conectado** | Los 6 tipos del esquema; borrador incompleto; edición; fotos; aprobación. |
 | Publicaciones | **Conectado** | Filtros, búsqueda `q`, publicar, pausar, reactivar, selección múltiple y pausa en lote. |
 | Papelera | **Conectado** | Enviar a la papelera desde el inventario, listar, buscar, restaurar, eliminar definitivamente (individual, en lote y «Vaciar papelera»). La eliminación definitiva responde 501 hasta que se aplique `database/003_papelera.sql` en el backend; la interfaz lo dice sin fingir éxito. |
-| Registro de clientes, recuperación, cuenta, favoritos, solicitudes, «Avísame» | Pendiente | Avisos «pendiente», sin peticiones. |
+| Registro de clientes, «Mi cuenta», favoritos, vistos, solicitudes, «Avísame» | **Conectado** | Fase 9: `/api/cuenta` (registro con consentimiento, perfil y preferencias, cambio de contraseña, favoritos, últimas vistas, solicitudes e historial). Contraseña de 15 caracteres como mínimo en modo real. Los favoritos se guardan solo en memoria de la página (nunca en `localStorage`). |
+| Recuperación de contraseña por correo | Pendiente | Necesita un servicio de envío de correos. Con sesión, la contraseña se cambia en «Mi cuenta» › «Perfil y preferencias». |
 | Carga masiva desde Excel (`#admin-importar`, `#admin-importar-<id>`) | **Conectado** | Fases 8A y 8B: `/api/admin/importaciones` (plantilla, subida, revisión paginada, correcciones, fotos, importación como borradores, cancelación) y su asistencia con IA (estado, análisis por lotes, sugerencias y decisiones). Ver «Carga masiva desde Excel». |
-| Diapositivas del inicio (administración), etiquetas, solicitudes (administración) | Pendiente | Pantalla «pendiente» con enlace a la demostración. |
+| Página de inicio (`#admin-inicio`) | **Conectado** | Fase 9: misma pantalla; diapositivas en PostgreSQL e imágenes en el bucket privado (WebP optimizado en el servidor, URL firmada). Hasta 4, orden, estado, fechas, botones. |
+| Solicitudes (`#admin-solicitudes`) | **Conectado** | Fase 9: listado con datos de contacto y cambio de estado. |
+| Etiquetas (`#admin-etiquetas`) | **Conectado** | Fase 9: `js/vistas/etiquetas-real.js`. Ver «Etiquetas». |
+| Promociones individuales (`#admin-publicaciones` › «Promoción») | **Conectado** | Fase 9: `js/admin/promociones-real.js`. Ver «Promociones». |
 | Sala virtual | Pendiente en modo real | Sin cambios; en modo real muestra «pendiente» (el backend no tiene galería). En la demostración funciona igual que antes. |
 | Catalogación asistida con IA (formulario individual) | **Conectado** | Fase 7C: `/api/admin/catalogacion-ia/estado`, `/api/admin/piezas/:id/sugerencias-ia` (análisis, listado, detalle, decisiones). Gemini se usa solo desde el backend. |
-| Promociones, precios automáticos por oro/plata | Pendiente | No implementado. |
+| Promociones masivas, precios automáticos por oro/plata | Pendiente | No implementado (oro y plata, pendiente de aclarar con el cliente). |
 
 ### Formulario real (`#admin-nueva`, `#admin-editar-<id>`)
 
@@ -208,6 +214,19 @@ recuperación de contraseña (se indica en el formulario).
   `CAMPOS_SIN_ESQUEMA`): `estadoLote` (estado del set), `automatico`,
   `factorIncremento` y `metalReferencia` en la interfaz (precio automático por
   oro/plata, fuera de alcance), visitas y promociones.
+- **Tipo de pieza**: el encargado lo decide y puede corregirlo siempre,
+  también después del análisis con IA y en fichas aprobadas o publicadas.
+  En una ficha nueva el formulario cambia de campos al momento (avisa antes
+  de quitar valores que el nuevo tipo no admite). En una ficha guardada se
+  pide una vista previa al backend (`POST /api/admin/piezas/:id/tipo`) y un
+  diálogo informa qué se conserva (id, fotos, existencias, país, precio,
+  favoritos, solicitudes), qué datos se retiran, si la ficha vuelve a
+  borrador (y recibirá un código nuevo al aprobarla), si se pausará su
+  publicación y qué sugerencias de la IA dejan de tener efecto; no se vuelve
+  a consultar a la IA. Al confirmar se recarga la ficha con el tipo nuevo.
+  Necesita `007_correccion_tipo.sql` en el backend (sin ella, 501 con aviso).
+  En la demostración (prototipo simulado) el tipo de una ficha existente
+  sigue bloqueado.
 - **Eliminar** está disponible en cada fila del inventario y envía la ficha
   a la papelera con confirmación y control de versión. La eliminación
   definitiva se realiza únicamente desde la papelera (ver abajo).
@@ -307,7 +326,40 @@ botones se bloquean (sin solicitudes duplicadas).
   como pendiente).
 - **Ficha** (20.2): la descripción va bajo la imagen; no se repiten nombre,
   país ni denominación en los atributos; se conservan el visor y los botones
-  de guardar y consultar (en modo real abren el aviso «pendiente»).
+  de guardar y consultar (en modo real, con sesión de cliente, guardan el
+  favorito y envían la solicitud; sin sesión piden ingresar o crear cuenta).
+- **Catálogo y museo independientes**: el catálogo y la ficha comercial ya
+  no enlazan con la exhibición virtual (se quitaron «Aprende su historia en
+  la exhibición virtual» y «Exhibición de monedas/billetes/medallas»). La
+  exhibición se abre desde «Exhibición virtual» del menú principal.
+- **Forma según el tipo vigente**: el visor, las tarjetas, el carrusel de
+  inicio y las miniaturas del panel usan el `tipo` que devuelve el backend
+  (moneda y medalla: disco giratorio, o cápsula si está graduada; billete:
+  plano rectangular con la proporción de la foto; lotes: estuche). Al
+  corregir el tipo cambian también la categoría, los filtros y el prefijo del
+  código. El catálogo público se guarda 60 s en el navegador
+  (`Cache-Control`), así que el cambio puede tardar hasta un minuto en verse.
+
+### Promociones (`#admin-publicaciones` › «Promoción»)
+
+Cada pieza publicada (activa o pausada) tiene el botón **Promoción**: muestra
+el precio de la ficha, las promociones vigentes, programadas y el historial
+reciente, con un formulario de descuento (%), nombre opcional y fechas
+(«Hasta» incluida). Se pueden editar y retirar. El precio de la ficha nunca
+cambia; el listado muestra el precio tachado y el promocional, y el catálogo
+público hace lo mismo mientras la promoción está vigente. Los solapes, los
+descuentos fuera de 0–90 % y las fechas imposibles los rechaza el backend
+con un mensaje claro. No hay promociones masivas.
+
+### Etiquetas (`#admin-etiquetas`)
+
+Fichas **aprobadas** (publicadas o no) con búsqueda y páginas; selección
+individual, por página o múltiple (hasta 300), cantidad por ficha (1–30) y
+«Personalizar» (textos y precio de esa impresión: **no modifica la ficha**;
+se pierde al salir). Mismo diseño de etiqueta que la demostración, material
+solo en monedas y medallas, vista previa por hojas de 30 e «Imprimir» (el
+diálogo del navegador permite guardar en PDF; cada hoja empieza en una
+página nueva). Sin Gemini, QR ni códigos de barras.
 
 ### Catalogación asistida con IA (fase 7C)
 
@@ -419,7 +471,7 @@ con los estilos de siempre. La demostración conserva su propia sección simulad
 cd ~/Desktop/Antiguedades && npm test
 ```
 
-Sin dependencias ni red: `node --test` con `fetch` falsos. 182 pruebas en
+Sin dependencias ni red: `node --test` con `fetch` falsos. 206 pruebas en
 `pruebas/`:
 
 - `entorno-http.test.mjs`: modo por defecto y `?modo=`, mismo nombre de host,
@@ -438,6 +490,11 @@ Sin dependencias ni red: `node --test` con `fetch` falsos. 182 pruebas en
   paginación del inventario, publicaciones con `q`.
 - `api-simulada.test.mjs`: la demostración sigue funcionando; **novedades
   antes de paginar**; filtros nuevos.
+- `comercial-real.test.mjs` (fase 9): preferencias ⇄ códigos, usuario
+  cliente, diapositivas (JSON o multipart, URLs inseguras descartadas),
+  favoritos con PUT/DELETE, vistas solo de clientes, solicitudes, cambio de
+  contraseña, promociones, datos de etiquetas, reparto en hojas de 30 y
+  personalización sin tocar la ficha.
 - `papelera.test.mjs` (demostración + lógica pura): 401 sin sesión; enviar
   una ficha publicada (sale del inventario y del catálogo, publicación
   pausada, mismo código); 409 por versión; búsqueda y paginación; restaurar
@@ -467,6 +524,11 @@ Sin dependencias ni red: `node --test` con `fetch` falsos. 182 pruebas en
   del formulario, filas que necesitan IA, costo, cola de análisis (lotes sin
   duplicados, una a la vez, parada por límite, «Detener», error de red),
   importación por lotes y estados de las sugerencias.
+- `cambio-tipo.test.mjs` (corrección del tipo): campos que se retiran de
+  moneda a billete, fusión con la ficha corregida, diálogo y aviso (escapados),
+  `POST …/tipo` con vista previa, confirmación y errores 409/422/501,
+  sugerencias de la IA que dejan de corresponder, forma del visor por tipo
+  (billete plano, nunca disco) y clasificación por el tipo del backend.
 
 Las del backend: `cd ~/Desktop/Antiguedades-backend && npm test`.
 
@@ -601,6 +663,60 @@ backend y las migraciones 003 y 004 aplicadas.
 Para comprobar el modo manual sin IA, arranca el backend sin `GEMINI_API_KEY`:
 el panel dice «no está disponible» y la ficha se registra igual.
 
+## Prueba de las funciones comerciales (fase 9)
+
+Requiere el backend con `006_funcionalidades_comerciales.sql` aplicada (en
+una base de pruebas).
+
+1. **Cliente**: «Crear cuenta» (contraseña ≥ 15 caracteres, aceptar la
+   política) → entra a «Mi cuenta». En una ficha publicada: «Guardar» (el
+   contador del encabezado sube) y «Solicitar información»; en una agotada,
+   «Avísame cuando esté disponible». En «Mi cuenta»: favoritos, solicitudes,
+   vistos recientemente y «Perfil y preferencias» (incluido «Cambiar
+   contraseña»).
+2. **Encargado** › Publicaciones › «Promoción» en una pieza con precio:
+   15 % hasta fin de mes → el listado y el catálogo público muestran el
+   precio tachado y el promocional; otra promoción en las mismas fechas →
+   mensaje de solape; «Retirar» → vuelve el precio original.
+3. **Página de inicio**: crear una diapositiva con una pieza publicada y
+   otra con imagen propia y un botón → «Ver la página de inicio» muestra el
+   carrusel. Desactivar, cambiar el orden, editar sin cambiar la imagen,
+   reemplazarla y eliminar.
+4. **Solicitudes**: aparecen las del paso 1 con los datos del cliente;
+   cambiar a «Atendida» → el cliente lo ve en su historial (sin la nota
+   interna).
+5. **Etiquetas**: elegir fichas aprobadas (también sin publicar), poner 28
+   etiquetas a una → 2 hojas; «Personalizar» otra; «Imprimir» → vista previa
+   del navegador o «Guardar como PDF». La ficha no cambia.
+6. «Ver demostración»: todo sigue funcionando con los datos de ejemplo.
+
+## Prueba de la corrección del tipo (moneda → billete)
+
+Requiere el backend con `007_correccion_tipo.sql` aplicada (en una base de
+pruebas).
+
+1. **Panel › Inventario**: abrir una ficha aprobada y publicada de un billete
+   registrado como moneda (código `MO-…`). El visor público la recorta en
+   círculo.
+2. Cambiar **Tipo de pieza** a «Billete» → diálogo con lo que se conserva, los
+   datos que se retiran (peso, fineza, emisión, año final, material de
+   metal), el regreso a borrador y la pausa de la publicación → «Cambiar a
+   billete». El formulario muestra los campos de billete y la ficha queda en
+   borrador sin código.
+3. «Guardar y aprobar» → código nuevo `BI-…`; las fotos, existencias y precio
+   siguen ahí.
+4. **Publicaciones**: la pieza aparece «Pausada» como «Billete» con su
+   promoción → «Reactivar».
+5. Catálogo público (esperar hasta un minuto o recargar): aparece en
+   **Billetes** y no en Monedas, con el visor rectangular sin recorte, los
+   filtros de billete y la misma promoción; el carrusel de inicio también la
+   muestra plana. Sus favoritos y solicitudes siguen vinculados.
+6. Con una ficha analizada con IA: cambiar el tipo no vuelve a consultar a la
+   IA; las sugerencias que ya no corresponden dejan de ofrecerse y el panel
+   lo indica.
+7. En la ficha de la pieza ya no hay botones hacia la exhibición virtual; el
+   menú «Exhibición virtual» sigue igual.
+
 ## Limitaciones conocidas
 
 - Sin facetas (contadores por filtro) en modo real; sin visitas ni orden por
@@ -609,8 +725,12 @@ el panel dice «no está disponible» y la ficha se registra igual.
   filtros no devuelven piezas en la demostración. Todas sus piezas tienen la
   misma fecha de ingreso de ejemplo, así que en la demostración todas son
   «Nuevo» durante 4 meses.
-- Diapositivas, galería de la sala, cuentas de clientes, favoritos,
-  solicitudes y promociones: pendientes de backend.
+- Galería de la sala virtual: pendiente de backend. Recuperación de
+  contraseña por correo y verificación del correo: pendientes (sin servicio
+  de envío). Funciones de la fase 9: dependen de
+  `006_funcionalidades_comerciales.sql` (no aplicada).
+- Etiquetas: medidas definitivas, QR y códigos de barras pendientes del
+  cliente; usan el precio de la ficha (no el promocional).
 - Carga masiva: depende de `005_importacion_excel.sql` (no aplicado). Con
   «Detener», la consulta que ya está en curso termina y se guarda (no se
   aborta a medias); solo se evitan las siguientes; los posibles duplicados no se recalculan tras

@@ -1,18 +1,15 @@
 /**
  * Avisos de funciones sin backend todavía (modo real, fase 6B). Se muestran
  * en lugar de la función: no hay datos simulados ni éxitos fingidos.
+ * Fase 9: registro, «Mi cuenta», etiquetas, solicitudes y página de inicio ya
+ * usan el backend; quedan la sala virtual y la recuperación por correo.
  */
 import { esc, dialogo } from '../ui/componentes.js';
 import { cambiarModo } from '../config/entorno.js';
 
 export const PENDIENTES = {
   sala: ['Sala virtual', 'La sala virtual todavía usa las piezas de la demostración. Se conectará al catálogo real en una fase posterior; mientras tanto puedes recorrerla en el modo de demostración.'],
-  registro: ['Crear cuenta', 'El registro de clientes se habilitará en una fase posterior.'],
-  recuperar: ['Recuperar contraseña', 'La recuperación de contraseña se habilitará en una fase posterior. Si eres el encargado, pide el cambio al administrador del sistema.'],
-  cuenta: ['Mi cuenta', 'Favoritos, solicitudes y perfil de clientes se habilitarán en una fase posterior.'],
-  'admin-etiquetas': ['Etiquetas', 'La impresión de etiquetas aún no está conectada al inventario real.'],
-  'admin-solicitudes': ['Solicitudes', 'Las solicitudes de clientes (información, avisos, compra de colecciones) se habilitarán en una fase posterior.'],
-  'admin-inicio': ['Página de inicio', 'Las diapositivas todavía no se guardan en el backend. El inicio muestra el banner institucional con piezas publicadas reales. La configuración de diapositivas sigue disponible en el modo de demostración.'],
+  recuperar: ['Recuperar contraseña', 'La recuperación de contraseña por correo se habilitará cuando el negocio contrate un servicio de envío de correos. Si ya ingresaste, puedes cambiarla desde «Mi cuenta» › «Perfil y preferencias». Si la olvidaste, escribe al local por los medios de contacto del pie de página.'],
 };
 
 /** Panel «pendiente de integración». `demo`: ofrece abrir la misma ruta en el modo de demostración. */

@@ -110,7 +110,6 @@ export async function vistaCatalogo(c, ctx, zonaRuta) {
         <div class="chips" id="chips"></div>
         <div class="rejilla" id="resultados" aria-busy="true"></div>
         <div id="paginas"></div>
-        <div class="fila-botones" style="margin-top:22px"><a class="btn btn-sec" href="#sala${filtros.zona ? '-' + filtros.zona : ''}">Aprende su historia en la exhibición virtual</a></div>
       </section>
     </div></div>`;
 
@@ -301,7 +300,6 @@ export async function vistaFicha(c, ctx, id) {
         <div class="fila-botones" style="margin:16px 0">
           ${p.disponible ? '<button class="btn btn-pri" id="info">Solicitar información</button>' : '<button class="btn btn-pri" id="avisar">Avísame cuando esté disponible</button>'}
           <button class="btn btn-sec" id="fav" aria-pressed="${fav}"><span style="color:${fav ? '#b5483a' : '#b9b2a3'};display:inline-grid">${corazon}</span>${fav ? 'Guardada' : 'Guardar'}</button>
-          <a class="btn btn-sec" href="#sala-${esc(tipo.zona)}">Exhibición de ${esc(tipo.plural.toLowerCase())}</a>
         </div>
         <p class="tenue" style="font-size:13px">Compras directas con el local: ${CONTACTO}. Sin pagos en línea en esta versión.</p>
         <dl>${atributosPublicos(p)}</dl>

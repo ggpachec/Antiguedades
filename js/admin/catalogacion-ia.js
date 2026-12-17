@@ -20,7 +20,9 @@
  */
 import { esc, precio as formatoPrecio, fecha } from '../ui/componentes.js';
 import { valorCampoContrato, fichaAValores } from '../servicios/adaptadores.js';
-import { NOMBRES_TEMATICA } from '../config/catalogos.js';
+import { NOMBRES_TEMATICA, TIPOS } from '../config/catalogos.js';
+
+const NOMBRE_TIPO = Object.fromEntries(Object.values(TIPOS).map((t) => [t.id, t.nombre]));
 import { CAMPOS_REALES, etiquetaCalidad } from './campos-reales.js';
 import { fusionarSugerencias } from './sugerencias.js';
 
@@ -74,14 +76,16 @@ export function camposDelFormulario(tipo) {
 
 /**
  * Sugerencias que corresponden a campos de este formulario: una por campo.
- * Se omiten el tipo (no se cambia en una ficha creada), lo NO_APLICA y los
- * campos que el tipo no tiene. Así no se muestran los 21 registros.
+ * Se omiten el tipo (lo decide el encargado con «Tipo de pieza»), lo NO_APLICA,
+ * los campos que el tipo no tiene y lo que dejó de corresponder tras corregir
+ * el tipo (aplicaAlTipo: false; se conserva en el historial). Así no se
+ * muestran los 21 registros.
  */
 export function sugerenciasDelFormulario(detalle, tipo) {
   const campos = camposDelFormulario(tipo);
   const mapa = new Map();
   for (const s of detalle?.sugerencias ?? []) {
-    if (!s?.campo || s.campo === 'tipo' || !campos.has(s.campo) || s.estadoIA === 'NO_APLICA' || mapa.has(s.campo)) continue;
+    if (!s?.campo || s.campo === 'tipo' || !campos.has(s.campo) || s.estadoIA === 'NO_APLICA' || s.aplicaAlTipo === false || mapa.has(s.campo)) continue;
     mapa.set(s.campo, s);
   }
   return mapa;
@@ -248,6 +252,21 @@ export function reaplicar(valores, ia) {
   }
   return { valores: v, ia: { ...ia, rellenos } };
 }
+
+/**
+ * Tras corregir el tipo de la ficha: las sugerencias preparadas en el
+ * navegador para campos que el tipo nuevo no tiene dejan de aplicarse (sus
+ * registros en el servidor no cambian). No consulta a la IA.
+ */
+export function alCambiarTipo(ia, tipo) {
+  const campos = camposDelFormulario(tipo);
+  const rellenos = Object.fromEntries(Object.entries(ia.rellenos).filter(([campo]) => campos.has(campo)));
+  const locales = Object.fromEntries(Object.entries(ia.locales).filter(([id]) => campos.has(sugerenciaPorId(ia, id)?.campo)));
+  return { ...ia, rellenos, locales };
+}
+
+/** Sugerencias de un análisis que ya no corresponden al tipo actual de la ficha (historial). */
+export const sugerenciasSinEfecto = (detalle) => (detalle?.sugerencias ?? []).filter((s) => s.aplicaAlTipo === false && s.decision !== 'SIN_SUGERENCIA');
 
 /* ------------------------------ Decisiones locales ------------------------------ */
 
@@ -583,7 +602,9 @@ function resultadoHTML(ia, valores, { tipo, fotosCambiadas, disponible, ocupado,
   if (r.resultado === 'NO_IDENTIFICADA') {
     out.push(`<p class="ia-panel-texto">${esc(textoMotivo(r.motivo))} Completa los datos manualmente.</p>`);
   }
-  if (r.tipo && tipo && r.tipo !== tipo) out.push(`<p class="nota ia-panel-nota">La IA cree que la pieza es de otro tipo (${esc(r.tipo)}). El tipo de la ficha no se cambia: revísalo.</p>`);
+  if (r.tipo && tipo && r.tipo !== tipo) out.push(`<p class="nota ia-panel-nota">La IA identificó la pieza como «${esc(NOMBRE_TIPO[r.tipo] ?? r.tipo)}» y la ficha es «${esc(NOMBRE_TIPO[tipo] ?? tipo)}». El tipo lo decides tú: si no es correcto, cámbialo en «Tipo de pieza» (no se consulta de nuevo a la IA).</p>`);
+  const sinEfecto = sugerenciasSinEfecto(d).length;
+  if (sinEfecto) out.push(`<p class="tenue ia-panel-texto">${sinEfecto} ${sinEfecto === 1 ? 'sugerencia ya no corresponde' : 'sugerencias ya no corresponden'} al tipo actual: ${sinEfecto === 1 ? 'se conserva' : 'se conservan'} en el historial, sin aplicarse.</p>`);
   if (fotosCambiadas) out.push('<p class="nota ia-panel-nota" role="status">Las fotos cambiaron después del análisis: estas sugerencias corresponden a las fotos anteriores.</p>');
   if (ia.historial) out.push('<p class="tenue ia-panel-texto">Las sugerencias pendientes no se aplican solas: usa «Usar» en cada campo.</p>');
   if (r.resultado !== 'NO_IDENTIFICADA') {

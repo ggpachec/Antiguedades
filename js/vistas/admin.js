@@ -393,5 +393,9 @@ export async function vistaSolicitudes(c) {
       <td>${esc(T[s.tipo])}</td><td>${s.pieza ? `<a href="#admin-editar-${esc(s.pieza.id)}">${esc(s.pieza.titulo)}</a>` : '—'}</td><td style="max-width:280px">${esc(s.mensaje || '—')}</td>
       <td><select data-sol="${esc(s.id)}" style="min-height:36px;padding:4px 8px">${['PENDIENTE', 'ATENDIDA', 'CERRADA'].map(x => `<option ${s.estado === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td></tr>`).join('')
     : '<tr><td colspan="6" class="tenue" style="text-align:center;padding:30px">Sin solicitudes.</td></tr>'}</tbody></table></div>`;
-  c.onchange = async (e) => { const id = e.target.dataset.sol; if (id) { await api.cambiarEstadoSolicitud(id, e.target.value); toast('Estado actualizado'); } };
+  c.onchange = async (e) => {
+    const id = e.target.dataset.sol; if (!id) return;
+    try { await api.cambiarEstadoSolicitud(id, e.target.value); toast('Estado actualizado'); }
+    catch (err) { toast(err.message, 'error'); vistaSolicitudes(c); }
+  };
 }
