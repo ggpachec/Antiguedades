@@ -12,7 +12,10 @@
  *             nombre{es,en}, periodo{es,en}, personaje{nombre{es,en}, imagen?, bienvenida{es,en}, audio{es?,en?}}
  *  EXH_PIEZA: id, epocaId, orden, estado (BORRADOR|PUBLICADA), titulo{es,en}, pais, anio, denominacion, material,
  *             fotos[{cara,src}], credito, permiso, descripcion{es,en}, dato{es,en}, audio{es?,en?},
+ *             galeria[{tipo foto|video, src, leyenda{es,en}}], relacion (EDUCATIVA|SIMILAR|INVENTARIO),
  *             iaGenerado{es,en}, piezaCatalogoId?, version, creadaEn, actualizadaEn, actualizadaPor
+ *  Relación con la tienda: EDUCATIVA (no está en la tienda), SIMILAR (hay una parecida a la venta)
+ *  o INVENTARIO (es la misma pieza que está en el inventario/catálogo de la tienda).
  *  Las referencias a archivos (imagen, fotos, audio) apuntan al almacenamiento de medios:
  *   'medio:<id>' (subido) · 'assets/...' (archivo del sitio) · 'ilustracion' (dibujo de ejemplo del prototipo).
  */
@@ -36,6 +39,7 @@ export const LIMITES_EXH = {
 export const ARCHIVOS_EXH = {
   imagen: { tipos: ['image/jpeg', 'image/png', 'image/webp'], bytes: 8 * 1024 * 1024, ladoMax: 1600 },
   personaje: { tipos: ['image/png', 'image/webp'], bytes: 8 * 1024 * 1024, ladoMax: 1200 },
+  video: { tipos: ['video/mp4', 'video/webm'], bytes: 50 * 1024 * 1024, segundosMax: 180 },
   audio: { tipos: ['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm'], bytes: 10 * 1024 * 1024, segundosMax: 180 },
 };
 
@@ -45,7 +49,7 @@ export const ESTADOS_EXH = {
 };
 
 const REF_MEDIO = /^medio:[a-z0-9-]{6,64}$/i;
-const REF_ASSET = /^assets\/[\w\-./]+\.(jpe?g|png|webp|svg|mp3|m4a|ogg|wav)$/i;
+const REF_ASSET = /^assets\/[\w\-./]+\.(jpe?g|png|webp|svg|mp3|m4a|ogg|wav|mp4|webm)$/i;
 export const esReferenciaValida = (ref, { ilustracion = false } = {}) =>
   REF_MEDIO.test(String(ref ?? '')) || REF_ASSET.test(String(ref ?? '')) || (ilustracion && ref === 'ilustracion');
 
@@ -53,6 +57,21 @@ const texto = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0
 const linea = (v, max) => texto(v, max).replace(/\s*\n\s*/g, ' ');
 const bilingue = (v, max, fn = texto) => ({ es: fn(v?.es, max), en: fn(v?.en, max) });
 const refONull = (v, op) => (esReferenciaValida(v, op) ? v : null);
+
+/** Fotos y videos adicionales de una pieza (además de anverso, reverso y detalle). */
+export const MAX_GALERIA = 8;
+export const LIMITE_LEYENDA = 120;
+export const RELACIONES = {
+  EDUCATIVA: { nombre: 'Solo educativa', ayuda: 'La pieza no está en la tienda (por ejemplo, la foto es de otra colección).' },
+  SIMILAR: { nombre: 'Hay una parecida a la venta', ayuda: 'Muestra el botón «Ver piezas parecidas en el catálogo».' },
+  INVENTARIO: { nombre: 'La tienda tiene esta pieza', ayuda: 'Es la misma pieza del inventario. Si aún no tiene ficha, se puede crear y queda vinculada al guardarla.' },
+};
+export function normalizarGaleria(lista) {
+  return (Array.isArray(lista) ? lista : [])
+    .filter(g => ['foto', 'video'].includes(g?.tipo) && esReferenciaValida(g.src))
+    .slice(0, MAX_GALERIA)
+    .map(g => ({ tipo: g.tipo, src: g.src, leyenda: bilingue(g.leyenda, LIMITE_LEYENDA, linea) }));
+}
 
 /* ------------------------------ Épocas ------------------------------ */
 export function normalizarEpoca(x = {}) {
@@ -96,10 +115,19 @@ export function normalizarPiezaEducativa(x = {}) {
     descripcion: bilingue(x.descripcion, L.descripcion),
     dato: bilingue(x.dato, L.dato, linea),
     audio: { es: refONull(x.audio?.es), en: refONull(x.audio?.en) },
+    galeria: normalizarGaleria(x.galeria),
     iaGenerado: { es: !!x.iaGenerado?.es, en: !!x.iaGenerado?.en },
-    piezaCatalogoId: x.piezaCatalogoId ? String(x.piezaCatalogoId).trim() : null,
+    ...relacionYPieza(x),
     estado: x.estado === 'PUBLICADA' ? 'PUBLICADA' : 'BORRADOR',
   };
+}
+
+/** Relación con la tienda. Datos antiguos con piezaCatalogoId y sin relación = SIMILAR. */
+function relacionYPieza(x) {
+  const id = x.piezaCatalogoId ? String(x.piezaCatalogoId).trim() : null;
+  let relacion = RELACIONES[x.relacion] ? x.relacion : (id ? 'SIMILAR' : 'EDUCATIVA');
+  if (relacion === 'EDUCATIVA') return { relacion, piezaCatalogoId: null };
+  return { relacion, piezaCatalogoId: id };
 }
 
 /** Errores que impiden guardar (incluso como borrador). */
@@ -107,6 +135,7 @@ export function validarPiezaEducativa(p) {
   const e = {};
   if (!p.epocaId) e.epocaId = 'Elige la época o clasificación.';
   if (!p.titulo.es) e['titulo.es'] = 'Escribe el título en español.';
+  if (p.relacion === 'SIMILAR' && !p.piezaCatalogoId) e.piezaCatalogoId = 'Elige la pieza parecida del catálogo.';
   return e;
 }
 

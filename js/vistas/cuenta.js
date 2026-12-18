@@ -8,6 +8,7 @@ import { esModoReal } from '../config/entorno.js';
 import * as R from '../dominio/reglas.js';
 import { PREFERENCIAS } from '../config/catalogos.js';
 import { esc, $, $$, toast, dialogo, tarjetaPieza, fecha, imagenPrincipal } from '../ui/componentes.js';
+import { ESTADOS_CANJE, TIPOS_RECOMPENSA, insigniasDe } from '../dominio/evaluacion.js';
 
 const TIPOS_SOLICITUD = {
   INFORMACION: 'Solicitud de información', AVISAR_DISPONIBLE: 'Aviso de disponibilidad',
@@ -121,10 +122,12 @@ export async function vistaCuenta(c, ctx) {
   const u = ctx.usuario;
   if (!u) { location.hash = 'ingresar'; return; }
   if (u.rol === 'ENCARGADO') { location.hash = 'admin'; return; }
+  // La mini evaluación puede abrir directamente la pestaña de puntos.
+  try { const pedida = sessionStorage.getItem('decoleccion.cuenta.pestana'); if (pedida) { pestana = pedida; sessionStorage.removeItem('decoleccion.cuenta.pestana'); } } catch {}
   c.innerHTML = `<div class="envoltura seccion" style="padding-top:28px">
     <div class="seccion-cab"><div><p class="eyebrow">Mi cuenta</p><h1>Hola, ${esc(u.nombre.split(' ')[0])}</h1><p class="tenue" style="margin:0">${esc(u.email)}</p></div>
       <button class="btn btn-sec" id="salir">Cerrar sesión</button></div>
-    <div class="cuenta-tabs" role="tablist">${[['favoritos', 'Favoritos'], ['solicitudes', 'Mis solicitudes'], ['vistos', 'Vistos recientemente'], ['perfil', 'Perfil y preferencias']].map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${pestana === k}">${t}</button>`).join('')}</div>
+    <div class="cuenta-tabs" role="tablist">${[['favoritos', 'Favoritos'], ['puntos', 'Puntos y recompensas'], ['solicitudes', 'Mis solicitudes'], ['vistos', 'Vistos recientemente'], ['perfil', 'Perfil y preferencias']].map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${pestana === k}">${t}</button>`).join('')}</div>
     <div id="tab"></div></div>`;
   $('#salir', c).onclick = async () => { await api.cerrarSesion(); await ctx.refrescarUsuario(); location.hash = 'inicio'; };
   c.querySelector('.cuenta-tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { pestana = b.dataset.tab; vistaCuenta(c, ctx); } };
@@ -138,6 +141,7 @@ export async function vistaCuenta(c, ctx) {
       : `<div class="vacio"><h3>Aún no guardas piezas</h3><p class="tenue">Toca el corazón en cualquier pieza del catálogo o de la sala.</p><a class="btn btn-pri" href="#catalogo">Ir al catálogo</a></div>`;
     ctx.enlazarFavoritos(t, () => vistaCuenta(c, ctx));
   }
+  if (pestana === 'puntos') await pestanaPuntos(t, ctx, () => vistaCuenta(c, ctx));
   if (pestana === 'solicitudes') {
     const s = await api.misSolicitudes();
     t.innerHTML = `<div class="fila-botones" style="margin-bottom:14px"><button class="btn btn-pri btn-sm" data-nueva="BUSCO_PIEZA">Busco una pieza</button><button class="btn btn-sec btn-sm" data-nueva="VENDER_COLECCION">Quiero vender una colección</button></div>
@@ -203,5 +207,56 @@ export function dialogoSolicitud(ctx, { tipo, pieza = null, alTerminar }) {
     boton.disabled = true;
     try { await api.crearSolicitud({ piezaId: pieza?.id ?? null, tipo, mensaje: new FormData(e.target).get('mensaje') }); d.close(); toast('Solicitud enviada. Te contactaremos pronto.'); alTerminar?.(); }
     catch (err) { toast(err.message, 'error'); mostrarErrores(e.target, err); boton.disabled = false; }
+  };
+}
+
+/* ---------- Puntos, insignias y canjes (mini evaluación de la exhibición) ---------- */
+async function pestanaPuntos(t, ctx, recargar) {
+  let mp, recompensas;
+  try { [mp, recompensas] = await Promise.all([api.misPuntos(ctx.usuario), api.listarRecompensas()]); }
+  catch (err) { t.innerHTML = `<div class="vacio"><p class="tenue">${esc(err.message)}</p></div>`; return; }
+  const todas = insigniasDe(Object.fromEntries(mp.progreso.map(p => [p.epocaId, { aprobada: true, perfecto: true }])), mp.progreso.map(p => ({ id: p.epocaId, sala: p.sala, nombre: p.nombre })));
+  const ganadas = new Set(mp.insignias.map(i => i.id));
+  const aprobadas = mp.progreso.filter(p => p.aprobada).length;
+  t.innerHTML = `<div class="puntos-resumen">
+      <div class="panel"><strong>${mp.saldo}</strong>puntos disponibles</div>
+      <div class="panel"><strong>${aprobadas}/${mp.progreso.length}</strong>épocas aprobadas</div>
+      <div class="panel"><strong>${mp.insignias.length}</strong>insignias</div></div>
+    <p class="tenue" style="margin-top:-6px">Gana puntos respondiendo la mini evaluación al final de cada época de la <a href="#sala">exhibición virtual</a>. Repetirla solo suma si superas tu mejor marca.</p>
+    <h2 style="margin-top:22px">Recompensas</h2>
+    ${recompensas.length ? `<div class="recompensas">${recompensas.map(r => `<div class="panel recompensa"><p class="eyebrow" style="margin:0">${esc(TIPOS_RECOMPENSA[r.tipo].es)}</p>
+      <h3 style="margin:0">${esc(r.nombre.es)}</h3><p class="tenue" style="margin:0;font-size:13.5px">${esc(r.descripcion.es)}</p>
+      <p class="costo">${r.puntos} puntos${r.stock !== null ? ` · quedan ${r.stock}` : ''}</p>
+      <button class="btn ${mp.saldo >= r.puntos ? 'btn-oro' : 'btn-sec'} btn-sm" data-canjear="${esc(r.id)}" ${mp.saldo >= r.puntos ? '' : `disabled title="Te faltan ${r.puntos - mp.saldo} puntos"`}>${mp.saldo >= r.puntos ? 'Canjear' : `Te faltan ${r.puntos - mp.saldo}`}</button></div>`).join('')}</div>`
+      : '<p class="tenue">Pronto habrá recompensas disponibles.</p>'}
+    <h2 style="margin-top:22px">Mis códigos</h2>
+    ${mp.canjes.length ? `<div class="lista">${mp.canjes.map(k => `<div class="fila-lista"><div style="flex:1"><span class="codigo-canje" style="font-size:16px;padding:4px 10px">${esc(k.codigo)}</span>
+      <strong style="margin-left:8px">${esc(k.nombre.es)}</strong><br><span class="tenue" style="font-size:13px">${k.puntos} puntos · ${fecha(k.fecha)}</span></div>
+      <span class="chip ${ESTADOS_CANJE[k.estado].clase}">${esc(ESTADOS_CANJE[k.estado].nombre.es)}</span></div>`).join('')}</div>
+      <p class="tenue" style="font-size:13px">Presenta el código en la tienda o envíalo por WhatsApp al comprar.</p>`
+      : '<p class="tenue">Todavía no canjeas recompensas.</p>'}
+    <h2 style="margin-top:22px">Insignias</h2>
+    <div class="fila-botones">${todas.map(b => `<span class="insignia ${ganadas.has(b.id) ? '' : 'apagada'}" title="${esc(b.detalle.es)}"><span aria-hidden="true">${b.icono}</span> ${esc(b.nombre.es)}${ganadas.has(b.id) ? '' : ' · pendiente'}</span>`).join('')}</div>
+    <h2 style="margin-top:22px">Mi progreso</h2>
+    <div class="tabla-env"><table><thead><tr><th>Época</th><th>Mejor puntuación</th><th>Intentos</th><th>Estado</th></tr></thead><tbody>
+      ${mp.progreso.map(p => `<tr><td><a href="#epoca-${esc(p.epocaId)}">${esc(p.nombre.es)}</a> <small class="tenue">· ${esc(p.sala)}</small></td><td>${p.mejorPuntos}</td><td>${p.intentos}</td>
+        <td>${p.perfecto ? '<span class="chip chip-publicada">Perfecta</span>' : p.aprobada ? '<span class="chip chip-publicada">Aprobada</span>' : p.intentos ? '<span class="chip chip-borrador">Por aprobar</span>' : '<span class="tenue">—</span>'}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${mp.movimientos.length ? `<h2 style="margin-top:22px">Historial</h2><div class="lista">${mp.movimientos.slice(0, 30).map(m => `<div class="fila-lista"><div style="flex:1">${esc(m.detalle.es)}<br><span class="tenue" style="font-size:13px">${fecha(m.fecha)}</span></div>
+      <strong style="color:${m.puntos > 0 ? 'var(--ok)' : 'var(--rojo)'}">${m.puntos > 0 ? '+' : ''}${m.puntos}</strong></div>`).join('')}</div>` : ''}`;
+  t.onclick = (e) => {
+    const b = e.target.closest('[data-canjear]'); if (!b) return;
+    const r = recompensas.find(x => x.id === b.dataset.canjear);
+    const d = dialogo('Canjear recompensa', `<p>¿Canjear <strong>${esc(r.nombre.es)}</strong> por <strong>${r.puntos} puntos</strong>?</p><p class="tenue" style="font-size:13.5px">${esc(r.descripcion.es)}</p>
+      <div class="fila-botones"><button class="btn btn-oro" id="si">Canjear</button><button class="btn btn-sec" data-cerrar>Cancelar</button></div>`, { ancho: 460 });
+    $('#si', d).onclick = async () => {
+      try {
+        const k = await api.canjearRecompensa(r.id, ctx.usuario);
+        $('.dialogo-cuerpo', d).innerHTML = `<p>Tu código:</p><p><span class="codigo-canje">${esc(k.codigo)}</span></p>
+          <p class="tenue" style="font-size:13.5px">Preséntalo en la tienda o envíalo por WhatsApp al comprar. También queda en «Mis códigos». Te quedan ${k.saldo} puntos.</p>
+          <div class="fila-botones"><button class="btn btn-pri" data-cerrar>Listo</button></div>`;
+        d.addEventListener('close', recargar, { once: true });
+      } catch (err) { toast(err.message, 'error'); d.close(); }
+    };
   };
 }

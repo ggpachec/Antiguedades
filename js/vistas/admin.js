@@ -10,6 +10,7 @@ import { esc, $, $$, precio, fecha, toast, dialogo, imagenPrincipal, estadoChip,
 import { leerXlsx } from '../importacion/lector-xlsx.js';
 import { mapearHojas } from '../importacion/mapeo-inventario.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
+import { ofrecerExhibicion, tomarPrellenadoInventario, vincularPiezaEducativa, anioNumero } from '../admin/puente-exhibicion.js';
 
 export const MENU_ADMIN = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-importar', 'Cargar desde Excel'], ['admin-publicaciones', 'Publicaciones'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-inicio', 'Página de inicio'], ['admin-exhibicion', 'Exhibición virtual']];
 let prellenado = null; // ficha que viene de la importación para completarla en el formulario
@@ -109,10 +110,19 @@ function campoHTML(def, valor, errores, avisos) {
 }
 
 export async function vistaFormulario(c, ctx, id) {
+  let desdeExhibicion = null;
   const existentes = (await api.listarInventario()).map(p => p.codigo);
   let p, nueva = !id;
   if (id) p = await api.obtenerPieza(id);
   else if (prellenado) { p = { ...prellenado.ficha, fotos: prellenado.fotos }; prellenado = null; }
+  else if ((desdeExhibicion = tomarPrellenadoInventario())) {
+    // Ficha creada desde una pieza de la exhibición: sus datos y fotos como punto de partida.
+    const x = desdeExhibicion;
+    p = { tipo: x.tipo, graduador: 'Sin graduar', cantidad: 1, fechaIngreso: new Date().toISOString().slice(0, 10), estadoLote: 'Nuevo',
+      nombre: x.tipo === 'billete' ? String(x.titulo ?? '').slice(0, 30) : x.titulo, denominacion: x.denominacion || x.titulo, pais: (x.pais ?? '').toUpperCase(), anio: anioNumero(x.anio) ?? '', material: x.material ?? '',
+      descripcion: x.descripcion ?? '', fotos: x.fotos.map((src, i) => ({ cara: ['anverso', 'reverso', 'detalle'][i], src })) };
+    toast('Datos traídos de la exhibición: revisa precio, calidad y ubicación');
+  }
   else p = { tipo: 'moneda', graduador: 'Sin graduar', cantidad: 1, fechaIngreso: new Date().toISOString().slice(0, 10), fotos: [], estadoLote: 'Nuevo' };
   let fotos = [...(p.fotos ?? [])];
   let periodoManual = !!p.periodo && p.periodo !== R.periodoDesdeAnio(p.anio);
@@ -234,6 +244,9 @@ export async function vistaFormulario(c, ctx, id) {
       if (e.submitter?.value === 'aprobar') await api.aprobarPieza(guardada.id);
       toast(nueva ? `Ficha ${guardada.codigo} guardada` : 'Cambios guardados');
       if (nueva) location.hash = 'admin-editar-' + guardada.id; else ctx.recargar();
+      // Exhibición educativa: vincular la pieza de origen o preguntar si se agrega a una época.
+      if (nueva && desdeExhibicion) await vincularPiezaEducativa(desdeExhibicion.piezaEducativaId, guardada.id);
+      else if (nueva) ofrecerExhibicion({ ...guardada, pais: R.capitalizar?.(guardada.pais) ?? guardada.pais }, (guardada.fotos ?? []).map(f => f.src));
     } catch (err) { errores = err.detalle ?? {}; p = datos; pintar(); toast(err.message, 'error'); }
   });
 }

@@ -89,6 +89,21 @@ export const actualizarPiezaEducativa = (...a) => exhibicion.actualizarPiezaEduc
 export const cambiarEstadoPiezaEducativa = (...a) => exhibicion.cambiarEstadoPiezaEducativa(...a);
 export const moverPiezaEducativa = (...a) => exhibicion.moverPiezaEducativa(...a);
 export const eliminarPiezaEducativa = (...a) => exhibicion.eliminarPiezaEducativa(...a);
+// Mini evaluación, puntos, insignias y recompensas de la exhibición (también locales por ahora).
+// Las funciones de cliente reciben el usuario de la sesión (ctx.usuario); con backend lo decidirá la cookie.
+export const resumenEvaluacion = (...a) => exhibicion.resumenEvaluacion(...a);
+export const iniciarEvaluacion = (...a) => exhibicion.iniciarEvaluacion(...a);
+export const responderEvaluacion = (...a) => exhibicion.responderEvaluacion(...a);
+export const reclamarEvaluacion = (...a) => exhibicion.reclamarEvaluacion(...a);
+export const misPuntos = (...a) => exhibicion.misPuntos(...a);
+export const listarRecompensas = (...a) => exhibicion.listarRecompensas(...a);
+export const canjearRecompensa = (...a) => exhibicion.canjearRecompensa(...a);
+export const obtenerConfigEvaluacion = (...a) => exhibicion.obtenerConfigEvaluacion(...a);
+export const actualizarConfigEvaluacion = (...a) => exhibicion.actualizarConfigEvaluacion(...a);
+export const guardarRecompensa = (...a) => exhibicion.guardarRecompensa(...a);
+export const eliminarRecompensa = (...a) => exhibicion.eliminarRecompensa(...a);
+export const listarCanjes = (...a) => exhibicion.listarCanjes(...a);
+export const cambiarEstadoCanje = (...a) => exhibicion.cambiarEstadoCanje(...a);
 // Solo modo real (fase 6B)
 export const catalogosAdmin = soloReal('catalogosAdmin');
 export const listarInventarioPagina = soloReal('listarInventarioPagina');

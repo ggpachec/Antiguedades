@@ -102,6 +102,11 @@ index.html ─ js/app.js                 enrutador por hash, cabecera, sesión, 
   js/admin/promociones-real.js         diálogo de promociones individuales (fase 9)
   js/admin/campos-reales.js            campos del formulario por tipo, según el esquema
   js/vistas/papelera.js                papelera (ambos modos) y diálogo «Enviar a la papelera» del inventario
+  js/vistas/exhibicion.js              exhibición virtual educativa (sala 3D, épocas, ficha educativa con fotos y videos)
+  js/vistas/evaluacion-exh.js          mini evaluación al final de cada época (puntos e insignias)
+  js/vistas/admin-exhibicion.js        panel de la exhibición: piezas, épocas, preguntas, recompensas y canjes
+  js/servicios/exhibicion-local.js     datos locales de la exhibición, evaluación, puntos y canjes (sin backend todavía)
+  js/admin/puente-exhibicion.js        inventario ⇄ exhibición (crear ficha desde la exhibición y viceversa)
   js/admin/seleccion.js                selección múltiple, pausa en lote, acciones en lote con detención, reunir páginas
   js/admin/sugerencias.js              fusión de sugerencias (catálogos activos, campos permitidos)
   js/admin/catalogacion-ia.js          catalogación asistida (7C): estados, decisiones, indicadores (lógica pura)
@@ -170,7 +175,7 @@ recuperación de contraseña (se indica en el formulario).
 | Solicitudes (`#admin-solicitudes`) | **Conectado** | Fase 9: listado con datos de contacto y cambio de estado. |
 | Etiquetas (`#admin-etiquetas`) | **Conectado** | Fase 9: `js/vistas/etiquetas-real.js`. Ver «Etiquetas». |
 | Promociones individuales (`#admin-publicaciones` › «Promoción») | **Conectado** | Fase 9: `js/admin/promociones-real.js`. Ver «Promociones». |
-| Sala virtual | Pendiente en modo real | Sin cambios; en modo real muestra «pendiente» (el backend no tiene galería). En la demostración funciona igual que antes. |
+| Exhibición virtual educativa (`#sala`, `#epoca-<id>`, `#admin-exhibicion…`) | Local (sin backend) | Funciona en los dos modos con los datos guardados en el navegador: épocas con personajes, piezas educativas con más fotos y videos, vínculo con el inventario, **mini evaluación con puntos, insignias y recompensas canjeables** (pestaña «Puntos y recompensas» de «Mi cuenta»). Ver `docs/EXHIBICION.md`. |
 | Catalogación asistida con IA (formulario individual) | **Conectado** | Fase 7C: `/api/admin/catalogacion-ia/estado`, `/api/admin/piezas/:id/sugerencias-ia` (análisis, listado, detalle, decisiones). Gemini se usa solo desde el backend. |
 | Promociones masivas, precios automáticos por oro/plata | Pendiente | No implementado (oro y plata, pendiente de aclarar con el cliente). |
 
@@ -725,7 +730,7 @@ pruebas).
   filtros no devuelven piezas en la demostración. Todas sus piezas tienen la
   misma fecha de ingreso de ejemplo, así que en la demostración todas son
   «Nuevo» durante 4 meses.
-- Galería de la sala virtual: pendiente de backend. Recuperación de
+- Exhibición virtual (incluidos puntos y canjes): guarda en el navegador hasta conectar su backend; cada navegador ve sus propios datos. Recuperación de
   contraseña por correo y verificación del correo: pendientes (sin servicio
   de envío). Funciones de la fase 9: dependen de
   `006_funcionalidades_comerciales.sql` (no aplicada).

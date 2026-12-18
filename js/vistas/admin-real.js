@@ -28,6 +28,8 @@ import { crearSeleccion, pausarEnLote } from '../admin/seleccion.js';
 import { dialogoPromociones, textoPromocion } from '../admin/promociones-real.js';
 import { camposIncompatibles, limpiarIncompatibles, fusionarTrasCambio, resumenCambioHTML, textoResultadoCambio, etiquetaRespaldo } from '../admin/cambio-tipo.js';
 import { enviarAPapelera, contarPapelera, textoBotonPapelera } from './papelera.js';
+import { ofrecerExhibicion, tomarPrellenadoInventario, vincularPiezaEducativa, anioNumero, dataUrlAArchivo } from '../admin/puente-exhibicion.js';
+import { normalizar as normalizarTexto } from '../dominio/reglas.js';
 
 export const MENU_ADMIN_REAL = [['admin', 'Inventario'], ['admin-nueva', 'Nueva ficha'], ['admin-publicaciones', 'Publicaciones'],
   ['admin-inicio', 'Página de inicio'], ['admin-importar', 'Cargar desde Excel'], ['admin-etiquetas', 'Etiquetas'], ['admin-solicitudes', 'Solicitudes'], ['admin-exhibicion', 'Exhibición virtual']];
@@ -265,6 +267,28 @@ export async function vistaFormularioReal(c, ctx, id) {
   let salidaDecidida = false;
   let vigente = true;
   let cambiandoTipo = false;      // corrección del tipo en curso (vista previa o aplicación)
+
+  // Ficha creada desde una pieza de la exhibición educativa: datos y fotos como punto de partida.
+  // Los catálogos se eligen por nombre exacto (sin tildes); si no coinciden, el encargado los elige.
+  let desdeExhibicion = id ? null : tomarPrellenadoInventario();
+  if (desdeExhibicion) {
+    const x = desdeExhibicion;
+    const porNombre = (lista, nombre) => (lista ?? []).find((o) => o.activo !== false && normalizarTexto(o.nombre) === normalizarTexto(nombre));
+    const pais = porNombre(catalogos.paises, x.pais);
+    const material = porNombre(catalogos.materiales, x.material);
+    Object.assign(valores, { tipo: TIPOS_REALES.includes(x.tipo) ? x.tipo : 'moneda',
+      denominacion: x.denominacion || '', nombre: x.titulo || '', descripcion: x.descripcion || '', anioInicio: anioNumero(x.anio) ?? '',
+      paises: pais ? [pais.id] : [], ...(material ? { idMaterial: material.id } : {}) });
+    for (const [i, url] of (x.fotos ?? []).slice(0, 3).entries()) {
+      const archivo = await dataUrlAArchivo(url, `exhibicion-${i + 1}.jpg`);
+      fotosNuevas[i + 1] = archivo; vistas[i + 1] = URL.createObjectURL(archivo);
+    }
+    aviso = { tipo: 'ok', texto: 'Datos y fotos traídos de la exhibición. Completa precio, calidad y existencias; al guardar, la pieza educativa queda vinculada a esta ficha.' };
+  }
+  /** Datos de la ficha guardada para ofrecerla a la exhibición. */
+  const fichaParaExhibicion = () => ({ id: ficha.id, tipo: valores.tipo, nombre: valores.nombre, denominacion: valores.denominacion, descripcion: valores.descripcion,
+    anio: valores.anioInicio, pais: (catalogos.paises ?? []).find((o) => o.id === valores.paises?.[0])?.nombre ?? '',
+    material: (catalogos.materiales ?? []).find((o) => o.id === Number(valores.idMaterial))?.nombre ?? '' });
 
   const paisesOrdenados = ecuadorPrimero(catalogos.paises ?? [], (p) => p.codigo === 'ECU');
   const usaIA = () => !ficha || ficha.estado === 'BORRADOR';
@@ -672,12 +696,17 @@ export async function vistaFormularioReal(c, ctx, id) {
     }
     if (r.ok) {
       borradorAutomatico = false; // el encargado ya guardó: cancelar no vuelve a preguntar
+      if (desdeExhibicion && ficha?.id) { const x = desdeExhibicion; desdeExhibicion = null; vincularPiezaEducativa(x.piezaEducativaId, ficha.id); }
       if (r.aprobada) {
         aviso = { tipo: 'ok', texto: `Ficha aprobada. Código de inventario: ${ficha.codigoInventario}. La pieza sigue sin publicar.` };
         pintar();
         dialogo('Ficha aprobada', `<p>Código de inventario asignado por la base de datos:</p><p class="precio-grande">${esc(ficha.codigoInventario)}</p>
           <p class="tenue">La pieza no se publicó. Puedes publicarla desde Publicaciones cuando tenga su foto de presentación.</p>
-          <div class="fila-botones"><a class="btn btn-pri" href="#admin-publicaciones" data-cerrar>Ir a Publicaciones</a><button class="btn btn-sec" data-cerrar>Seguir editando</button></div>`, { ancho: 480 });
+          <div class="fila-botones"><a class="btn btn-pri" href="#admin-publicaciones" data-cerrar>Ir a Publicaciones</a><button class="btn btn-sec" data-exhibicion>Agregar a la exhibición</button><button class="btn btn-sec" data-cerrar>Seguir editando</button></div>`, { ancho: 480 })
+          .querySelector('[data-exhibicion]').addEventListener('click', (ev) => {
+            ev.target.closest('dialog').close();
+            ofrecerExhibicion(fichaParaExhibicion(), (ficha.fotos ?? []).sort((a, b) => a.orden - b.orden).map((f) => urlImagenSegura(f.url)).filter(Boolean), { titulo: 'Agregar a la exhibición' });
+          });
         return;
       }
       const sinConfirmar = IA.rellenosPendientes(ia, valores).length;

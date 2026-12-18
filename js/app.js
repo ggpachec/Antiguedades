@@ -183,7 +183,7 @@ async function enrutar() {
     else if ((m = h.match(/^admin-etiquetas(?:-(.+))?$/))) await vistaEtiquetas(c, ctx, m[1]);
     else if (h === 'admin-solicitudes') await vistaSolicitudes(c, ctx);
     else if ((m = h.match(/^admin-inicio(?:-(nueva)|-editar-(.+))?$/))) limpiar = await vistaPaginaInicio(c, ctx, { nueva: !!m[1], id: m[2] ?? null });
-    else if ((m = h.match(/^admin-exhibicion(?:-(nueva)|-editar-(.+)|-(epocas)|-epoca-(.+))?$/))) limpiar = await vistaAdminExhibicion(c, ctx, { nueva: !!m[1], piezaId: m[2] ?? null, epocas: !!m[3], epocaId: m[4] ?? null });
+    else if ((m = h.match(/^admin-exhibicion(?:-(nueva)|-editar-(.+)|-(epocas)|-epoca-(.+)|-evaluacion-(.+)|-(recompensas))?$/))) limpiar = await vistaAdminExhibicion(c, ctx, { nueva: !!m[1], piezaId: m[2] ?? null, epocas: !!m[3], epocaId: m[4] ?? null, evaluacionId: m[5] ?? null, recompensas: !!m[6] });
     else c.innerHTML = `<div class="envoltura seccion"><div class="vacio"><h2>Página no encontrada</h2><a class="btn btn-pri" href="#inicio">Ir al inicio</a></div></div>`;
   } catch (err) {
     // Sin datos internos en la consola: solo el tipo de error.
